@@ -13,12 +13,13 @@ from dotenv import dotenv_values
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from nss_tracker import match_transition, shutdown_request, startup_gate, virtual_camera_status
+from nss_tracker import match_activity, match_transition, private_room, shutdown_request, startup_gate, virtual_camera_status
+from nss_tracker.config import get_room_type
 from nss_tracker.database import db
 from nss_tracker.detection.vs_rank import SlotRank
 from nss_tracker.web import server as server_module
 from nss_tracker.state.match_state import MatchResult
-from nss_tracker.timeutil import now_jst
+from nss_tracker.timeutil import JST, now_jst
 from nss_tracker.web.runner import start_web_server_thread
 from nss_tracker.web.server import (
     _BOX_PLOT_TITLE,
@@ -5031,3 +5032,82 @@ def test_admin_shutdown_post_requests_shutdown_and_logs_once(tmp_path: Path, cap
     assert second.status_code == 200
     assert shutdown_request.is_requested() is True
     assert [r.getMessage() for r in caplog.records].count("設定画面(/admin)からシステムの終了が要求されました") == 1
+
+
+# --- Issue #506: 専用部屋の区切り ---
+
+
+def test_admin_new_private_room_requests_new_room(admin_client: TestClient, monkeypatch):
+    monkeypatch.setattr("nss_tracker.config._current_room_type", "private")
+    monkeypatch.setattr(match_activity, "_in_progress", False)
+
+    response = admin_client.post("/admin/private-room/new")
+
+    assert response.url.params["status"] == "new_private_room"
+    assert private_room.is_new_room_requested() is True
+
+
+def test_admin_new_private_room_is_rejected_while_match_in_progress(admin_client: TestClient, monkeypatch):
+    monkeypatch.setattr("nss_tracker.config._current_room_type", "private")
+    monkeypatch.setattr(match_activity, "_in_progress", True)
+
+    response = admin_client.post("/admin/private-room/new")
+
+    assert response.url.params["error"]
+    assert private_room.is_new_room_requested() is False
+
+
+def test_admin_new_private_room_is_rejected_when_not_private(admin_client: TestClient, monkeypatch):
+    monkeypatch.setattr("nss_tracker.config._current_room_type", "random")
+    monkeypatch.setattr(match_activity, "_in_progress", False)
+
+    response = admin_client.post("/admin/private-room/new")
+
+    assert response.url.params["error"]
+    assert private_room.is_new_room_requested() is False
+
+
+def test_api_private_room_status(admin_client: TestClient, monkeypatch):
+    monkeypatch.setattr("nss_tracker.config._current_room_type", "private")
+    monkeypatch.setattr(match_activity, "_in_progress", True)
+    private_room.notify_ranked_match(datetime(2026, 12, 1, 23, 4, 5, tzinfo=JST))
+
+    data = admin_client.get("/api/private-room-status").json()
+
+    assert data == {
+        "room_type": "random",
+        "in_progress": True,
+        "new_room_requested": True,
+        "auto_switched_at": "23:04:05",
+    }
+
+
+def test_admin_post_does_not_revert_room_type_switched_after_page_was_rendered(admin_client: TestClient, monkeypatch):
+    """ページを開いた後にランクを賭けた試合の検知で野良へ切り替わっていた場合、選択欄を
+    触らずに(古い「専用部屋」のまま)送信しても、専用部屋へ戻さない。
+    """
+    monkeypatch.setattr("nss_tracker.config._current_room_type", "random")
+
+    admin_client.post("/admin", data=_admin_form_data(room_type="private", room_type_rendered="private"))
+
+    assert get_room_type() == "random"
+
+
+def test_admin_post_applies_room_type_chosen_again(admin_client: TestClient, monkeypatch):
+    """選択欄で選び直した場合(表示時の値と違う)は反映し、自動切り替えの表示を消す。"""
+    monkeypatch.setattr("nss_tracker.config._current_room_type", "private")
+    private_room.notify_ranked_match(datetime(2026, 12, 1, 23, 0, tzinfo=JST))
+
+    admin_client.post("/admin", data=_admin_form_data(room_type="private", room_type_rendered="random"))
+
+    assert get_room_type() == "private"
+    assert private_room.get_auto_switched_at() is None
+
+
+def test_admin_page_shows_new_private_room_button(admin_client: TestClient, monkeypatch):
+    monkeypatch.setattr("nss_tracker.config._current_room_type", "private")
+
+    text = admin_client.get("/admin").text
+
+    assert 'action="/admin/private-room/new"' in text
+    assert 'name="room_type_rendered" value="private"' in text
