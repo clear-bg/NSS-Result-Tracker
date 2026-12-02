@@ -236,6 +236,9 @@ from nss_tracker.database.db import (
     fetch_next_match,
     fetch_oldest_pending_manual_rank_match,
     fetch_pending_manual_rank_match_count,
+    fetch_private_room,
+    fetch_private_room_matches,
+    fetch_private_rooms,
     fetch_rank_warning_acks,
     fetch_recent_matches,
     fetch_vs_rank_snapshot_slots,
@@ -2107,6 +2110,85 @@ def _backup_before_match_entry(conn: sqlite3.Connection, db_path: Path) -> Path:
     return backup_database(conn, dest)
 
 
+_WEEKDAYS_JA = "月火水木金土日"
+_MATCH_RESULT_LABELS = {"win": "勝ち", "lose": "負け", "draw": "引き分け"}
+
+
+def _format_private_room_started_at(value: str) -> str:
+    """専用部屋の開始時刻を「2026/10/02(金) 22:11」の形で返す(Issue #509)。
+
+    1日に複数の部屋で遊ぶことがあるため、日付だけでなく時刻も出す(Issue #504)。
+    """
+    started = datetime.fromisoformat(value)
+    if started.tzinfo is not None:
+        started = started.astimezone(JST)
+    return f"{started:%Y/%m/%d}({_WEEKDAYS_JA[started.weekday()]}) {started:%H:%M}"
+
+
+def _private_room_summary(row: sqlite3.Row) -> dict:
+    """fetch_private_rooms/fetch_private_roomの1行を表示用にまとめる(Issue #509)。"""
+    counts = {"total": row["total"], "win": row["win"], "draw": row["draw"], "lose": row["lose"]}
+    return {
+        "id": row["id"],
+        # 入力された開始時刻が無ければ、部屋の最初の試合の記録時刻を使う(Issue #506)
+        "started_at": _format_private_room_started_at(row["started_at"] or row["first_detected_at"]),
+        "title": row["title"],
+        "host_name": row["host_name"],
+        **_private_room_counts_text(counts),
+    }
+
+
+def _private_room_counts_text(counts: dict) -> dict:
+    win_rate = _win_rate_percent(counts)
+    return {
+        **counts,
+        "wdl": f"{counts['win']}-{counts['draw']}-{counts['lose']}",
+        "win_rate": f"{round(win_rate)}%" if win_rate is not None else "-",
+    }
+
+
+def _build_private_rooms_context(db_path: Path) -> dict:
+    """専用部屋一覧(/private-rooms、Issue #509)の表示内容を組み立てる。"""
+    conn = _connect(db_path)
+    try:
+        rows = fetch_private_rooms(conn)
+    finally:
+        conn.close()
+    rooms = [_private_room_summary(row) for row in rows]
+    totals = {key: sum(room[key] for room in rooms) for key in ("total", "win", "draw", "lose")}
+    return {"rooms": rooms, "totals": _private_room_counts_text(totals)}
+
+
+def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
+    """専用部屋の個別ページ(/private-rooms/{id}、Issue #509)の表示内容を組み立てる。
+
+    記録対象の試合が無い部屋(一覧に出ない部屋)はNoneを返す。
+    """
+    conn = _connect(db_path)
+    try:
+        row = fetch_private_room(conn, room_id)
+        if row is None:
+            return None
+        match_rows = fetch_private_room_matches(conn, room_id)
+    finally:
+        conn.close()
+    matches = [
+        {
+            "no": index,
+            "recorded_at": datetime.fromisoformat(match["detected_at"]).strftime("%H:%M:%S"),
+            "result": match["result"],
+            "result_label": _MATCH_RESULT_LABELS.get(match["result"], match["result"]),
+            "score": (
+                f"{match['score_mine']}-{match['score_opponent']}"
+                if match["score_mine"] is not None and match["score_opponent"] is not None
+                else None
+            ),
+        }
+        for index, match in enumerate(match_rows, start=1)
+    ]
+    return {"room": _private_room_summary(row), "matches": matches}
+
+
 def _private_room_status() -> dict:
     """/adminの「新しい専用部屋を始める」まわりの表示に使う状態(Issue #506)。"""
     auto_switched_at = private_room.get_auto_switched_at()
@@ -2528,6 +2610,24 @@ def create_app(db_path: Path) -> FastAPI:
             "match_entry_css_version": _static_asset_version("match_entry.css"),
         }
         return _TEMPLATES.TemplateResponse(request, "match_entry_done.html", context)
+
+    @app.get("/private-rooms")
+    def private_rooms(request: Request):
+        """専用部屋の一覧(Issue #509)。ブラウザで見るだけのページで、自動更新はしない。"""
+        context = {
+            **_build_private_rooms_context(db_path),
+            "private_rooms_css_version": _static_asset_version("private_rooms.css"),
+        }
+        return _TEMPLATES.TemplateResponse(request, "private_rooms.html", context)
+
+    @app.get("/private-rooms/{room_id}")
+    def private_room_detail(request: Request, room_id: int):
+        """専用部屋の個別ページ(Issue #509では試合の一覧だけの最小限のもの)。"""
+        context = _build_private_room_context(db_path, room_id)
+        if context is None:
+            raise HTTPException(status_code=404, detail="専用部屋が見つかりません")
+        context["private_rooms_css_version"] = _static_asset_version("private_rooms.css")
+        return _TEMPLATES.TemplateResponse(request, "private_room.html", context)
 
     @app.get("/health-check")
     def health_check(request: Request, status: Optional[str] = None, error: Optional[str] = None):

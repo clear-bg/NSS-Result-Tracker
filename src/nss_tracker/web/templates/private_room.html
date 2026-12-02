@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>{{ room.title or "専用部屋" }} {{ room.started_at }}</title>
+<link rel="stylesheet" href="/static/private_rooms.css?v={{ private_rooms_css_version }}">
+</head>
+<body>
+{# Issue #509: 専用部屋の個別ページ(最小限)。タイトル・主催者名・開始時刻の入力や
+   詳しい表示は子Issue 3で追加する #}
+<div class="pr-page">
+<a class="pr-back" href="/private-rooms">← 専用部屋一覧</a>
+<h1>{{ room.title or "（未設定）" }} <span class="pr-heading-sub">{{ room.started_at }} 開始{% if room.host_name %}・主催 {{ room.host_name }}{% endif %}</span></h1>
+<div class="pr-summary">
+  <span>試合 <b>{{ room.total }}</b></span>
+  <span>勝-分-負 <b>{{ room.wdl }}</b></span>
+  <span>勝率 <b>{{ room.win_rate }}</b></span>
+</div>
+<div class="pr-table">
+  <div class="pr-table-inner pr-table-narrow">
+    <div class="pr-row pr-match-row pr-head">
+      <span>#</span><span>記録時刻</span><span>結果</span><span>スコア</span>
+    </div>
+    {% for match in matches %}
+    <div class="pr-row pr-match-row pr-num-font">
+      <span class="pr-muted">{{ match.no }}</span>
+      <span>{{ match.recorded_at }}</span>
+      <span class="pr-result pr-result-{{ match.result }}">{{ match.result_label }}</span>
+      <span>{% if match.score %}{{ match.score }}{% else %}<span class="pr-muted">－</span>{% endif %}</span>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+</div>
+</body>
+</html>
