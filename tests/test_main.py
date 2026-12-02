@@ -1053,3 +1053,97 @@ def test_main_exits_without_connecting_when_shutdown_requested_before_confirm(mo
     finally:
         conn.close()
     assert ended_at is not None
+
+
+def test_run_switches_room_type_to_random_after_saving_interrupted_private_match(monkeypatch, tmp_path):
+    """Issue #506: VS画面で自分のランクバッジを読めた(ランクを賭けた試合)ら、設定を野良へ
+    切り替えて次の専用部屋の試合を新しい部屋にする。ただし同じフレームで保存する
+    「やりなおす」で中断した前の試合は、切り替える前の専用部屋の試合として保存する。
+    """
+    monkeypatch.setattr(main, "_warmup_ocr_engines", lambda: None)
+    monkeypatch.setattr(config, "_current_room_type", "private")
+
+    interrupted = MatchResult(
+        result="draw",
+        rank_before=None,
+        rank_after=None,
+        league_changed=None,
+        detected_at=datetime(2026, 12, 1, 22, 0, tzinfo=JST),
+        interrupted=True,
+        session_match_no=1,
+    )
+    ranked_event = VsScreenEvent(
+        mine_ranks=[SlotRank("∞", 40)],
+        opponent_ranks=[],
+        mine_team_color=None,
+        opponent_team_color=None,
+        session_match_no=2,
+    )
+
+    class _FakeMachine:
+        def __init__(self):
+            self.current_state = "watching"
+            self.in_match = False
+            self.match_end_seen = False
+            self.session_match_no = 2
+            self.current_match_has_rank = False
+            self._frames = 0
+
+        def process_frame(self, frame, blackout=None):
+            self._frames += 1
+            return interrupted if self._frames == 1 else None
+
+        def pop_vs_screen_event(self):
+            return ranked_event if self._frames == 1 else None
+
+    class _FakeReader:
+        def __init__(self):
+            self._remaining = 1
+            self.is_running = True
+            self.error = None
+            self.frames_produced = 0
+            self.frames_consumed = 0
+
+        def start(self):
+            pass
+
+        def read(self, timeout):
+            if self._remaining == 0:
+                self.is_running = False
+                return None
+            self._remaining -= 1
+            return np.zeros((2, 2, 3), dtype=np.uint8)
+
+        def stop(self):
+            pass
+
+    class _ObsController:
+        def set_in_match(self, in_match):
+            pass
+
+    conn = sqlite3.connect(":memory:")
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.executescript(db._SCHEMA)
+        conn.commit()
+        session_id = db.create_session(conn)
+        main.run(
+            _FakeReader(),
+            _FakeMachine(),
+            conn,
+            session_id,
+            _ObsController(),
+            30.0,
+            RankEntryClipRecorder(output_dir=tmp_path / "rank_entry_clips"),
+            RankEntryClipRecorder(
+                output_dir=tmp_path / "rank_gauge_clips", target_width=GAUGE_TARGET_WIDTH, crop_roi=GAUGE_ROI_ENLARGED
+            ),
+        )
+
+        row = conn.execute("SELECT room_type, private_room_id FROM matches").fetchone()
+        assert row["room_type"] == "private"
+        assert row["private_room_id"] is not None
+        assert config.get_room_type() == "random"
+        assert main.private_room.is_new_room_requested() is True
+    finally:
+        conn.close()

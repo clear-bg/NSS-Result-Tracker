@@ -1,0 +1,95 @@
+"""専用部屋の区切りに関するインメモリ状態(Issue #506)。
+
+専用部屋の試合は、`database/db.py`の`save_match_result()`が保存時点の「現在の部屋」
+(同じ起動の中で最後に専用部屋の試合が入った部屋)へ割り当てる。この割り当てを
+次の専用部屋の試合から新しい部屋に切り替えるきっかけが2つあり、どちらもここの
+「新しい部屋を始める」要求として持つ。
+
+- `/admin`の「新しい専用部屋を始める」ボタン(試合の合間に、別の部屋へ移ったとき)
+- ランクを賭けた試合(VS画面で自分のランクバッジを読めた試合)の検知。ランクを
+  賭けた試合は野良でしか成立しないため、確実に一度部屋を出ている
+
+要求は次に専用部屋の試合を保存したときに消費される(`consume_new_room_request()`)。
+押したあと試合が無いまま再度押しても要求が1つ立っているだけなので、空の部屋は
+作られない。
+
+ランクを賭けた試合を検知したときに野良/専用部屋の設定がまだ専用部屋のままなら、
+設定を自動で野良へ切り替える(`notify_ranked_match()`)。設定が専用部屋のままだと
+直近試合結果ログ(`/overlay/match-log`、Issue #422)に野良の試合が出ないため。
+切り替えたことは`/admin`に表示するため時刻を覚えておき、専用部屋を選び直したら消す。
+
+`detection_pause.py`・`match_activity.py`と同じ「DBを経由しない一過性のインメモリ状態」
+パターンで、プロセス起動のたびにリセットされる(起動ごとに新しい部屋から始まるため、
+起動をまたいで持ち越す必要が無い)。書き込み(メインループ・uvicornのスレッドプール)と
+読み取りが別スレッドのため、ロックで保護する。
+"""
+
+import logging
+import threading
+from datetime import datetime
+from typing import Optional
+
+from nss_tracker.config import get_room_type, set_room_type
+
+logger = logging.getLogger("nss_tracker.private_room")
+
+_lock = threading.Lock()
+_new_room_requested = False
+_auto_switched_at: Optional[datetime] = None
+
+
+def request_new_room() -> bool:
+    """次の専用部屋の試合から新しい部屋にする。既に要求済みだった場合はFalseを返す。"""
+    global _new_room_requested
+    with _lock:
+        if _new_room_requested:
+            return False
+        _new_room_requested = True
+        return True
+
+
+def is_new_room_requested() -> bool:
+    with _lock:
+        return _new_room_requested
+
+
+def consume_new_room_request() -> bool:
+    """要求が立っていればTrueを返して下ろす(専用部屋の試合を保存するときに呼ぶ)。"""
+    global _new_room_requested
+    with _lock:
+        requested = _new_room_requested
+        _new_room_requested = False
+        return requested
+
+
+def notify_ranked_match(now: datetime) -> bool:
+    """ランクを賭けた試合を検知したことを伝える。設定を自動で野良へ切り替えたらTrueを返す。
+
+    設定に関わらず新しい部屋の要求を立てる(野良へ正しく切り替えてあった場合も、
+    次に専用部屋で遊ぶときは別の部屋として始まるようにするため)。
+    """
+    global _auto_switched_at
+    request_new_room()
+    if get_room_type() != "private":
+        return False
+    set_room_type("random")
+    with _lock:
+        _auto_switched_at = now
+    logger.warning(
+        "野良/専用部屋の設定が専用部屋のままランクを賭けた試合を検知したため、野良に切り替えました"
+        "(次に専用部屋で遊ぶときは/adminで選び直してください。新しい部屋として記録します)"
+    )
+    return True
+
+
+def get_auto_switched_at() -> Optional[datetime]:
+    """設定を自動で野良へ切り替えた時刻(切り替えていない、または選び直した後はNone)。"""
+    with _lock:
+        return _auto_switched_at
+
+
+def clear_auto_switch_notice() -> None:
+    """/adminで専用部屋を選び直したときに、自動切り替えの表示を消す。"""
+    global _auto_switched_at
+    with _lock:
+        _auto_switched_at = None

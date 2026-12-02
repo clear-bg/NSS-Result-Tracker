@@ -87,7 +87,7 @@ from nss_tracker.config import (
     get_room_type,
     is_allowed_player,
 )
-from nss_tracker import manual_match, rank_estimate
+from nss_tracker import manual_match, private_room, rank_estimate
 from nss_tracker.detection.vs_rank import SlotRank
 from nss_tracker.state.match_state import MatchResult
 from nss_tracker.timeutil import JST, now_jst
@@ -200,8 +200,24 @@ CREATE TABLE IF NOT EXISTS matches (
     score_mine INTEGER,             -- ゴール後の中央スコア表示から読んだ最後のスコア(自チーム)。Issue #493。
     score_opponent INTEGER,         -- 同、相手チーム。野良・専用部屋とも読む(読めなかった試合はNULL)。
                                      -- ゴールが1件も無いまま中断した試合は0-0
+    private_room_id INTEGER REFERENCES private_rooms(id), -- 専用部屋の試合が属する部屋。Issue #506。
+                                     -- 野良の試合はNULL。保存時点の「現在の部屋」へ割り当てる
+                                     -- (_assign_private_room_for_new_match参照)
     created_at TEXT NOT NULL,       -- レコード作成時刻(ISO8601, JST)
     updated_at TEXT NOT NULL        -- レコード最終更新時刻(ISO8601, JST)
+);
+
+-- Issue #506: 専用部屋(1回の起動の中で続けて遊んだ専用部屋の試合のまとまり)。
+-- 主催者が誰かは自動では分からないため、タイトル・主催者名は後から人間が入力する
+CREATE TABLE IF NOT EXISTS private_rooms (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER REFERENCES sessions(id), -- 部屋を作った時点の配信セッション(起動)
+    title TEXT,                     -- タイトル(識別名)。NULLなら日時で表示する
+    host_name TEXT,                 -- 主催者名。NULL可
+    started_at TEXT,                -- 人間が入力した開始時刻(ISO8601, JST)。NULLの間は
+                                     -- 部屋の最初の試合のdetected_atを開始時刻として表示する
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS goals (
@@ -544,6 +560,43 @@ def _migrate_matches_add_interrupted_and_score(conn: sqlite3.Connection) -> None
     conn.commit()
 
 
+def _migrate_matches_add_private_room_id(conn: sqlite3.Connection) -> None:
+    """Issue #506: 既存DBファイルのmatchesテーブルにprivate_room_id列を追加し、既存の
+    専用部屋の試合を部屋にまとめる。
+
+    専用部屋の試合がある起動(session_id)ごとに1部屋を作る(1回の起動=1部屋、ユーザーとの
+    相談で決定)。列を追加したときに一度だけ行う。新規DBでは_SCHEMA自体に既にこの列を含むため、
+    この関数は無害にreturnする。
+    """
+    columns = {c["name"] for c in conn.execute("PRAGMA table_info(matches)").fetchall()}
+    if "private_room_id" in columns:
+        return
+
+    logger.info("matchesテーブルにprivate_room_id列を追加しています")
+    conn.execute("ALTER TABLE matches ADD COLUMN private_room_id INTEGER REFERENCES private_rooms(id)")
+    now = now_jst().isoformat()
+    session_ids = [
+        row["session_id"]
+        for row in conn.execute(
+            "SELECT session_id, MIN(id) AS first_id FROM matches WHERE room_type = 'private' "
+            "GROUP BY session_id ORDER BY first_id"
+        )
+    ]
+    for session_id in session_ids:
+        cursor = conn.execute(
+            "INSERT INTO private_rooms (session_id, created_at, updated_at) VALUES (?, ?, ?)",
+            (session_id, now, now),
+        )
+        conn.execute(
+            "UPDATE matches SET private_room_id = ? WHERE room_type = 'private' AND session_id IS ?",
+            (cursor.lastrowid, session_id),
+        )
+        logger.info(
+            "既存の専用部屋の試合をまとめました: private_rooms.id=%d (session_id=%s)", cursor.lastrowid, session_id
+        )
+    conn.commit()
+
+
 def _team_rank_diffs(conn: sqlite3.Connection) -> dict[int, Optional[int]]:
     """vs_slot_ranksから試合ごとの合計ランク差(rank_estimate.team_rank_diff)を求める。"""
     slots: dict[int, dict[str, list]] = {}
@@ -664,6 +717,7 @@ def connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     _migrate_matches_add_excluded(conn)
     _migrate_matches_add_rank_after_estimate(conn)
     _migrate_matches_add_interrupted_and_score(conn)
+    _migrate_matches_add_private_room_id(conn)
     logger.info("DBに接続しました: %s", Path(db_path).resolve())
     return conn
 
@@ -978,6 +1032,9 @@ def save_match_result(conn: sqlite3.Connection, match: MatchResult, session_id: 
 
     Issue #493: match.interrupted(「試合終了」を見ないまま次のVS画面へ戻った試合)と
     match.score(ゴール後の中央スコア表示から読んだ最後のスコア)もそのまま保存する。
+
+    Issue #506: 専用部屋の試合は、保存時点の「現在の部屋」へ割り当てる
+    (_assign_private_room_for_new_match参照)。
     """
     _maybe_correct_previous_match_rank_after(conn, match.rank_before)
     rank_staked = bool(match.vs_mine_ranks and match.vs_mine_ranks[0].tier is not None) or (
@@ -986,13 +1043,14 @@ def save_match_result(conn: sqlite3.Connection, match: MatchResult, session_id: 
     rank_before = _resolve_rank_before(conn, match.rank_before, rank_staked)
     is_ranked_match = match.rank_before is not None or match.rank_after is not None
     room_type = "random" if is_ranked_match else get_room_type()
+    private_room_id = _assign_private_room_for_new_match(conn, session_id) if room_type == "private" else None
     now = now_jst().isoformat()
     cursor = conn.execute(
         "INSERT INTO matches "
         "(session_id, detected_at, result, rank_before, rank_before_ocr, rank_after_ocr, "
         "mine_team_color, opponent_team_color, room_type, league_change_label_detected, "
-        "rank_staked, interrupted, score_mine, score_opponent, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "rank_staked, interrupted, score_mine, score_opponent, private_room_id, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             session_id,
             match.detected_at.isoformat(),
@@ -1008,6 +1066,7 @@ def save_match_result(conn: sqlite3.Connection, match: MatchResult, session_id: 
             1 if match.interrupted else 0,
             match.score[0] if match.score is not None else None,
             match.score[1] if match.score is not None else None,
+            private_room_id,
             now,
             now,
         ),
@@ -1017,6 +1076,95 @@ def save_match_result(conn: sqlite3.Connection, match: MatchResult, session_id: 
     # そちらでも計算し直す(VS画面を見逃した試合はここで計算したものが残る)
     refresh_rank_after_estimate(conn, cursor.lastrowid)
     return cursor.lastrowid
+
+
+# Issue #506: /health-checkで野良の試合を専用部屋へ直したとき、隣の専用部屋の試合と
+# これ以上離れていたら同じ部屋に入れず新しい部屋を作る。実測では同じ部屋の試合の間隔は
+# 4〜20分(20分は記録できなかった試合(Issue #423)を挟んだケース)だった
+PRIVATE_ROOM_JOIN_MAX_GAP_MINUTES = 60
+
+
+def _create_private_room(conn: sqlite3.Connection, session_id: Optional[int]) -> int:
+    now = now_jst().isoformat()
+    cursor = conn.execute(
+        "INSERT INTO private_rooms (session_id, created_at, updated_at) VALUES (?, ?, ?)",
+        (session_id, now, now),
+    )
+    return cursor.lastrowid
+
+
+def _assign_private_room_for_new_match(conn: sqlite3.Connection, session_id: Optional[int]) -> int:
+    """これから保存する専用部屋の試合の部屋を決める(Issue #506)。
+
+    同じ起動の中で最後に専用部屋の試合が入った部屋を使う。その起動にまだ部屋が無い
+    場合と、新しい部屋の要求(/adminのボタン・ランクを賭けた試合の検知、
+    private_room.py参照)が立っている場合は、新しい部屋を作る。
+    """
+    start_new = private_room.consume_new_room_request()
+    if not start_new:
+        row = conn.execute(
+            "SELECT private_room_id FROM matches WHERE session_id IS ? AND private_room_id IS NOT NULL "
+            "ORDER BY id DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        if row is not None:
+            return row["private_room_id"]
+    room_id = _create_private_room(conn, session_id)
+    logger.info(
+        "新しい専用部屋として記録を始めます: private_rooms.id=%d%s",
+        room_id,
+        "(新しい部屋の要求による)" if start_new else "",
+    )
+    return room_id
+
+
+def _find_private_room_to_join(conn: sqlite3.Connection, match_id: int) -> Optional[int]:
+    """既存の試合を専用部屋に直したとき、入れる部屋を探す(Issue #506)。
+
+    同じ起動の中で、直前の専用部屋の試合の部屋、無ければ直後の試合の部屋を使う。
+    ただし試合の時刻がPRIVATE_ROOM_JOIN_MAX_GAP_MINUTES以上離れている部屋には入れない。
+    入れる部屋が無ければNoneを返す(呼び出し元が新しい部屋を作る)。
+    """
+    target = conn.execute("SELECT session_id, detected_at FROM matches WHERE id = ?", (match_id,)).fetchone()
+    target_at = _parse_detected_at(target["detected_at"])
+    for comparison, order in (("<", "DESC"), (">", "ASC")):
+        neighbor = conn.execute(
+            f"SELECT private_room_id, detected_at FROM matches "
+            f"WHERE session_id IS ? AND id {comparison} ? AND private_room_id IS NOT NULL "
+            f"ORDER BY id {order} LIMIT 1",
+            (target["session_id"], match_id),
+        ).fetchone()
+        if neighbor is None:
+            continue
+        gap_minutes = abs((_parse_detected_at(neighbor["detected_at"]) - target_at).total_seconds()) / 60
+        if gap_minutes < PRIVATE_ROOM_JOIN_MAX_GAP_MINUTES:
+            return neighbor["private_room_id"]
+    return None
+
+
+def _reassign_private_room_after_room_type_change(conn: sqlite3.Connection, match_id: int, room_type: str) -> None:
+    """試合のroom_typeを手動で直したときに、部屋の割り当てを合わせる(Issue #506)。"""
+    row = conn.execute("SELECT private_room_id FROM matches WHERE id = ?", (match_id,)).fetchone()
+    if room_type == "random":
+        if row["private_room_id"] is None:
+            return
+        conn.execute("UPDATE matches SET private_room_id = NULL WHERE id = ?", (match_id,))
+        logger.info("matches.id=%d を専用部屋(private_rooms.id=%d)から外しました", match_id, row["private_room_id"])
+        return
+    if row["private_room_id"] is not None:
+        return
+    room_id = _find_private_room_to_join(conn, match_id)
+    created = room_id is None
+    if created:
+        session_id = conn.execute("SELECT session_id FROM matches WHERE id = ?", (match_id,)).fetchone()["session_id"]
+        room_id = _create_private_room(conn, session_id)
+    conn.execute("UPDATE matches SET private_room_id = ? WHERE id = ?", (room_id, match_id))
+    logger.info(
+        "matches.id=%d を専用部屋(private_rooms.id=%d)に%s",
+        match_id,
+        room_id,
+        "新しい部屋として入れました" if created else "入れました",
+    )
 
 
 def save_manual_rank_after(conn: sqlite3.Connection, match_id: int, rank_after: float) -> None:
@@ -1129,6 +1277,9 @@ def update_match_fields(
     `/health-check`の一括修正モードに加え、`/rank-entry`のランク入力フォームからも
     この関数を呼ぶ(試合直後が一番覚えているタイミングのため)。呼び出し元がどの
     画面から来たかはそれぞれのハンドラ側でログに残す。
+
+    Issue #506: room_typeを変えた場合は専用部屋の割り当ても合わせる(野良にしたら
+    部屋から外し、専用部屋にしたら同じ起動の隣の部屋へ入れる)。
     """
     if result is None and room_type is None and player_shortage is None:
         return
@@ -1152,6 +1303,8 @@ def update_match_fields(
     if room_type is not None:
         updates.append("room_type = ?")
         params.append(room_type)
+        # Issue #506: 部屋の割り当てを合わせる(コミットはこの後の更新とまとめて行う)
+        _reassign_private_room_after_room_type_change(conn, match_id, room_type)
     if player_shortage is not None:
         updates.append("player_shortage = ?")
         params.append(1 if player_shortage else 0)

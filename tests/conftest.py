@@ -40,6 +40,15 @@ def _reset_shutdown_request(monkeypatch):
     monkeypatch.setattr("nss_tracker.shutdown_request._requested_event", threading.Event())
 
 
+@pytest.fixture(autouse=True)
+def _reset_private_room_state(monkeypatch):
+    """Issue #506: 新しい専用部屋の要求・自動切り替えの表示はモジュールレベルの状態のため、
+    テスト間で漏れないよう全テストでリセットする。
+    """
+    monkeypatch.setattr("nss_tracker.private_room._new_room_requested", False)
+    monkeypatch.setattr("nss_tracker.private_room._auto_switched_at", None)
+
+
 def list_screenshot_fixtures(fixtures_dir: Path) -> list[Path]:
     return sorted(p for p in fixtures_dir.glob("*.png") if _FIXTURE_NAME_PATTERN.match(p.name))
 

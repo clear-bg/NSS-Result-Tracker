@@ -196,6 +196,7 @@ from nss_tracker import (
     match_activity,
     match_transition,
     match_warnings,
+    private_room,
     rank_warnings,
     shutdown_request,
     startup_gate,
@@ -245,7 +246,7 @@ from nss_tracker.database.db import (
 )
 from nss_tracker.rank_entry_clips import DEFAULT_CLIPS_DIR, GAUGE_CLIPS_DIR
 from nss_tracker.rank_estimate import convert_rank_tier_to_unified_scale
-from nss_tracker.timeutil import now_jst
+from nss_tracker.timeutil import JST, now_jst
 
 _WEB_DIR = Path(__file__).parent
 _TEMPLATES = Jinja2Templates(directory=_WEB_DIR / "templates")
@@ -2106,6 +2107,17 @@ def _backup_before_match_entry(conn: sqlite3.Connection, db_path: Path) -> Path:
     return backup_database(conn, dest)
 
 
+def _private_room_status() -> dict:
+    """/adminの「新しい専用部屋を始める」まわりの表示に使う状態(Issue #506)。"""
+    auto_switched_at = private_room.get_auto_switched_at()
+    return {
+        "room_type": get_room_type(),
+        "in_progress": match_activity.is_in_progress(),
+        "new_room_requested": private_room.is_new_room_requested(),
+        "auto_switched_at": auto_switched_at.astimezone(JST).strftime("%H:%M:%S") if auto_switched_at else None,
+    }
+
+
 def create_app(db_path: Path) -> FastAPI:
     app = FastAPI()
     # Issue #407: このモジュールの_connect()はスキーマ作成・マイグレーションを行わない
@@ -2125,6 +2137,11 @@ def create_app(db_path: Path) -> FastAPI:
     def api_virtual_camera_status():
         """OBS Virtual Cameraから映像が届いているか(Issue #470、/adminの表示用)。"""
         return {"status": virtual_camera_status.get_status()}
+
+    @app.get("/api/private-room-status")
+    def api_private_room_status():
+        """専用部屋の区切りに関する状態(Issue #506、/adminの表示用)。"""
+        return _private_room_status()
 
     @app.get("/api/matches/count")
     def matches_count() -> dict:
@@ -2151,6 +2168,8 @@ def create_app(db_path: Path) -> FastAPI:
             "detection_paused": detection_pause.is_paused(),
             # Issue #470: 初期表示用。以降はadmin.htmlのスクリプトがポーリングで書き換える
             "virtual_camera_status": virtual_camera_status.get_status(),
+            # Issue #506: 初期表示用。以降はadmin.htmlのスクリプトがポーリングで書き換える
+            "private_room_status": _private_room_status(),
             "obs_scene_switching_confirmed": startup_gate.is_obs_scene_switching_confirmed(),
             "startup_confirmed": startup_gate.is_confirmed(),
             "status": status,
@@ -2178,9 +2197,29 @@ def create_app(db_path: Path) -> FastAPI:
         context = {"admin_css_version": _static_asset_version("admin.css")}
         return _TEMPLATES.TemplateResponse(request, "admin_shutdown_done.html", context)
 
+    @app.post("/admin/private-room/new")
+    def admin_new_private_room():
+        """「新しい専用部屋を始める」(Issue #506、モジュールdocstring参照)。
+
+        設定フォーム(POST /admin)とは別の操作にする。設定を送るたびに部屋が分かれないようにするため。
+        """
+        if get_room_type() != "private":
+            _logger.warning("設定画面(/admin)の「新しい専用部屋を始める」を拒否しました: 専用部屋を選んでいません")
+            return RedirectResponse(f"/admin?error={quote('専用部屋を選んでいるときだけ使えます。')}", status_code=303)
+        if match_activity.is_in_progress():
+            _logger.warning("設定画面(/admin)の「新しい専用部屋を始める」を拒否しました: 試合の処理中です")
+            return RedirectResponse(
+                f"/admin?error={quote('試合の処理中は新しい専用部屋を始められません。試合が終わってから押してください。')}",
+                status_code=303,
+            )
+        if private_room.request_new_room():
+            _logger.info("設定画面(/admin)から新しい専用部屋を始めました(次に記録する専用部屋の試合から新しい部屋になります)")
+        return RedirectResponse("/admin?status=new_private_room", status_code=303)
+
     @app.post("/admin")
     def admin_update(
         room_type: str = Form(""),
+        room_type_rendered: str = Form(""),
         detection_paused: str = Form("false"),
         allowed_players: str = Form(""),
         goal_record_mode: str = Form(...),
@@ -2250,6 +2289,15 @@ def create_app(db_path: Path) -> FastAPI:
             # 上げた場合にこの変更自体の記録が消えないようにするため
             logging.getLogger("nss_tracker").setLevel(get_log_level())
 
+        if room_type and room_type == room_type_rendered and get_room_type() != room_type_rendered:
+            # Issue #506: ページを開いた後に、ランクを賭けた試合の検知で設定が自動で野良へ
+            # 切り替わっている(private_room.notify_ranked_match)。選択欄を触っていないのに
+            # 古い値のまま送り返して専用部屋へ戻してしまわないよう、この項目だけ反映しない
+            _logger.info(
+                "設定画面(/admin)の野良/専用部屋は、ページを開いた後に%sへ切り替わっていたため反映しませんでした",
+                get_room_type(),
+            )
+            room_type = ""
         if room_type:
             old_room_type = get_room_type()
             try:
@@ -2259,6 +2307,9 @@ def create_app(db_path: Path) -> FastAPI:
                 return RedirectResponse(f"/admin?error={quote(str(exc))}", status_code=303)
             if room_type != old_room_type:
                 _logger.info("設定画面(/admin)から野良/専用部屋設定を更新しました: %s -> %s", old_room_type, room_type)
+            if room_type == "private":
+                # Issue #506: 専用部屋を選び直したら、自動で野良へ切り替えた旨の表示を消す
+                private_room.clear_auto_switch_notice()
 
         if field_errors:
             _logger.warning("設定画面(/admin)の未選択項目のため起動確認を保留しました: %s", sorted(field_errors))
