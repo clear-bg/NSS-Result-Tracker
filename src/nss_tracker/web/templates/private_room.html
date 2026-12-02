@@ -6,31 +6,128 @@
 <link rel="stylesheet" href="/static/private_rooms.css?v={{ private_rooms_css_version }}">
 </head>
 <body>
-{# Issue #509: 専用部屋の個別ページ(最小限)。タイトル・主催者名・開始時刻の入力や
-   詳しい表示は子Issue 3で追加する #}
-<div class="pr-page">
-<a class="pr-back" href="/private-rooms">← 専用部屋一覧</a>
-<h1>{{ room.title or "（未設定）" }} <span class="pr-heading-sub">{{ room.started_at }} 開始{% if room.host_name %}・主催 {{ room.host_name }}{% endif %}</span></h1>
-<div class="pr-summary">
+{# Issue #509/#511: 専用部屋の個別ページ。見た目はArtifactのモックアップ3案から
+   縦1列の案をユーザーと選んだ #}
+<div class="pr-page pr-detail">
+<div class="pr-detail-head">
+  <a class="pr-back" href="/private-rooms">← 専用部屋一覧</a>
+  <div class="pr-detail-title">
+    <h1>{{ room.title or "（未設定）" }}</h1>
+    <button type="button" class="pr-edit-toggle" id="pr-edit-toggle" aria-expanded="{{ 'true' if error else 'false' }}" aria-controls="pr-edit-form">{{ "編集を閉じる" if error else "編集" }}</button>
+  </div>
+  <div class="pr-detail-meta">{{ room.started_at }} 開始{% if room.host_name %}・主催 {{ room.host_name }}{% endif %}</div>
+  {% if status == "saved" %}<p class="pr-message">保存しました。</p>{% endif %}
+  {% if error %}<p class="pr-message pr-message-error">{{ error }}</p>{% endif %}
+  {# 誤って書き換えにくいよう、入力欄は「編集」を押したときだけ開く #}
+  <form class="pr-edit-form" id="pr-edit-form" method="post" action="/private-rooms/{{ room.id }}"{% if not error %} hidden{% endif %}>
+    <div class="pr-field">
+      <label for="pr-title">タイトル(空欄なら「（未設定）」)</label>
+      <input id="pr-title" name="title" type="text" value="{{ room.title or '' }}">
+    </div>
+    <div class="pr-field">
+      <label for="pr-host">主催者名</label>
+      <input id="pr-host" name="host_name" type="text" value="{{ room.host_name or '' }}">
+    </div>
+    <div class="pr-field">
+      <label for="pr-started">開始時刻(空欄なら最初の試合の記録時刻: {{ auto_started_at }})</label>
+      <input id="pr-started" name="started_at" type="datetime-local" value="{{ edit_started_at }}">
+    </div>
+    <div><button type="submit" class="pr-save">保存</button></div>
+  </form>
+</div>
+
+<div class="pr-summary pr-detail-summary">
   <span>試合 <b>{{ room.total }}</b></span>
   <span>勝-分-負 <b>{{ room.wdl }}</b></span>
   <span>勝率 <b>{{ room.win_rate }}</b></span>
+  {% if goals_for_against %}<span>得点-失点 <b>{{ goals_for_against }}</b></span>{% endif %}
+  {% if interrupted_count %}<span>中断 <b>{{ interrupted_count }}</b></span>{% endif %}
 </div>
-<div class="pr-table">
-  <div class="pr-table-inner pr-table-narrow">
-    <div class="pr-row pr-match-row pr-head">
-      <span>#</span><span>記録時刻</span><span>結果</span><span>スコア</span>
-    </div>
+
+<section class="pr-section">
+  <h2>勝敗の並び</h2>
+  <div class="pr-badges">
     {% for match in matches %}
-    <div class="pr-row pr-match-row pr-num-font">
-      <span class="pr-muted">{{ match.no }}</span>
-      <span>{{ match.recorded_at }}</span>
-      <span class="pr-result pr-result-{{ match.result }}">{{ match.result_label }}</span>
-      <span>{% if match.score %}{{ match.score }}{% else %}<span class="pr-muted">－</span>{% endif %}</span>
-    </div>
+    <span class="pr-badge" style="background: {{ match.badge_color }}" title="{{ match.no }}試合目 {{ match.result_label }}">{{ match.badge_letter }}</span>
     {% endfor %}
   </div>
+</section>
+
+<section class="pr-section">
+  <h2>勝ち越し数の推移</h2>
+  <div class="pr-chart">
+    <svg viewBox="0 0 {{ run_chart.width }} {{ run_chart.height }}" role="img" aria-label="勝ち越し数(勝ち−負け)の推移。最終は{{ run_chart.final_label }}">
+      {% for line in run_chart.grid_lines %}
+      <line x1="{{ run_chart.left }}" x2="{{ run_chart.right }}" y1="{{ line.y }}" y2="{{ line.y }}" class="{{ 'pr-chart-zero' if line.is_zero else 'pr-chart-grid' }}"></line>
+      <text x="{{ run_chart.left - 8 }}" y="{{ line.y + 4 }}" class="pr-chart-label" text-anchor="end">{{ line.label }}</text>
+      {% endfor %}
+      <polyline points="{{ run_chart.polyline }}" class="pr-chart-line"></polyline>
+      {% for point in run_chart.points %}
+      <circle cx="{{ point.x }}" cy="{{ point.y }}" r="4" fill="{{ point.fill }}"></circle>
+      {% if point.label %}<text x="{{ point.x }}" y="{{ run_chart.label_y }}" class="pr-chart-label" text-anchor="middle">{{ point.label }}</text>{% endif %}
+      {% endfor %}
+    </svg>
+  </div>
+</section>
+
+<section class="pr-section">
+  <h2>得点ランキング</h2>
+  {% if goal_ranking %}
+  <div class="pr-table">
+    <div class="pr-table-inner pr-table-narrow">
+      <div class="pr-row pr-ranking-row pr-head">
+        <span>#</span><span>選手</span><span class="pr-num">ゴール</span><span class="pr-num">アシスト</span>
+      </div>
+      {% for player in goal_ranking %}
+      <div class="pr-row pr-ranking-row">
+        <span class="pr-muted">{{ player.rank }}</span>
+        <span class="pr-ranking-name"><span>{{ player.name }}</span>{% if player.bar_px %}<span class="pr-ranking-bar" style="width: {{ player.bar_px }}px"></span>{% endif %}</span>
+        <span class="pr-num pr-rate">{{ player.goals }}</span>
+        <span class="pr-num">{{ player.assists }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  <p class="pr-note">ゴール・アシストに名前が出た人だけが並びます(チームの区別なし)。</p>
+  {% else %}
+  <p class="pr-note">記録されたゴールはありません。</p>
+  {% endif %}
+</section>
+
+<section class="pr-section">
+  <h2>試合</h2>
+  <div class="pr-table">
+    <div class="pr-table-inner pr-table-narrow">
+      <div class="pr-row pr-match-row pr-head">
+        <span>#</span><span>記録時刻</span><span>結果</span><span>スコア</span><span>ゴール数</span>
+      </div>
+      {% for match in matches %}
+      <div class="pr-row pr-match-row pr-num-font">
+        <span class="pr-muted">{{ match.no }}</span>
+        <span>{{ match.recorded_at }}</span>
+        <span class="pr-result pr-result-{{ match.result }}">{{ match.result_label }}</span>
+        <span>{% if match.score %}{{ match.score }}{% else %}<span class="pr-muted">－</span>{% endif %}</span>
+        <span class="pr-goal-cell">{{ match.goal_count }}{% if match.interrupted %}<span class="pr-tag-interrupted">中断</span>{% endif %}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
 </div>
-</div>
+<script>
+(function () {
+  var toggle = document.getElementById("pr-edit-toggle");
+  var form = document.getElementById("pr-edit-form");
+  toggle.addEventListener("click", function () {
+    var opening = form.hidden;
+    form.hidden = !opening;
+    toggle.textContent = opening ? "編集を閉じる" : "編集";
+    toggle.setAttribute("aria-expanded", opening ? "true" : "false");
+    if (opening) {
+      document.getElementById("pr-title").focus();
+    }
+  });
+})();
+</script>
 </body>
 </html>

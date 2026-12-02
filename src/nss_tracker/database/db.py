@@ -1361,6 +1361,49 @@ def fetch_private_room_matches(conn: sqlite3.Connection, room_id: int) -> list[s
     ).fetchall()
 
 
+def fetch_private_room_goals(conn: sqlite3.Connection, room_id: int) -> list[sqlite3.Row]:
+    """専用部屋の記録対象の試合のゴールを記録順に返す(Issue #511、得点ランキング用)。"""
+    return conn.execute(
+        "SELECT goals.* FROM goals JOIN matches ON goals.match_id = matches.id "
+        "WHERE matches.private_room_id = ? AND matches.excluded = 0 ORDER BY goals.id",
+        (room_id,),
+    ).fetchall()
+
+
+def update_private_room(
+    conn: sqlite3.Connection,
+    room_id: int,
+    *,
+    title: Optional[str],
+    host_name: Optional[str],
+    started_at: Optional[datetime],
+) -> None:
+    """専用部屋のタイトル・主催者名・開始時刻を保存する(Issue #511)。
+
+    空欄(None)はNULLとして保存する。開始時刻がNULLの間は、部屋の最初の試合の
+    記録時刻を開始時刻として表示する(Issue #506)。
+    """
+    row = conn.execute("SELECT * FROM private_rooms WHERE id = ?", (room_id,)).fetchone()
+    if row is None:
+        raise ValueError(f"private_rooms.id={room_id} が見つかりません")
+    started_at_text = started_at.isoformat() if started_at is not None else None
+    conn.execute(
+        "UPDATE private_rooms SET title = ?, host_name = ?, started_at = ?, updated_at = ? WHERE id = ?",
+        (title, host_name, started_at_text, now_jst().isoformat(), room_id),
+    )
+    conn.commit()
+    logger.info(
+        "専用部屋(private_rooms.id=%d)を更新しました: title=%s->%s host_name=%s->%s started_at=%s->%s",
+        room_id,
+        row["title"],
+        title,
+        row["host_name"],
+        host_name,
+        row["started_at"],
+        started_at_text,
+    )
+
+
 def delete_match(conn: sqlite3.Connection, match_id: int) -> None:
     """試合レコードを関連テーブルごと削除する(Issue #442)。
 

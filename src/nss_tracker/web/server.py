@@ -222,6 +222,7 @@ from nss_tracker.database.db import (
     connect as _connect_and_migrate,
     delete_match,
     set_match_excluded,
+    update_private_room,
     delete_rank_warning_ack,
     fetch_all_matches,
     fetch_all_sessions,
@@ -237,6 +238,7 @@ from nss_tracker.database.db import (
     fetch_oldest_pending_manual_rank_match,
     fetch_pending_manual_rank_match_count,
     fetch_private_room,
+    fetch_private_room_goals,
     fetch_private_room_matches,
     fetch_private_rooms,
     fetch_rank_warning_acks,
@@ -2159,8 +2161,104 @@ def _build_private_rooms_context(db_path: Path) -> dict:
     return {"rooms": rooms, "totals": _private_room_counts_text(totals)}
 
 
+# Issue #511: 勝ち越し数の推移グラフ(SVG)の描画範囲。viewBox上の座標
+_ROOM_CHART_WIDTH = 640
+_ROOM_CHART_HEIGHT = 200
+_ROOM_CHART_LEFT = 40
+_ROOM_CHART_RIGHT = 630
+_ROOM_CHART_TOP = 14
+_ROOM_CHART_BOTTOM = 176
+# 試合数がこれを超えたら、横軸の試合番号は5の倍数(と1試合目)だけ出す
+_ROOM_CHART_ALL_LABELS_MAX_MATCHES = 20
+# 得点ランキングの横棒の最大の長さ(px)
+_ROOM_RANKING_BAR_MAX_PX = 160
+
+
+def _build_room_run_chart(results: list[str]) -> dict:
+    """勝ち越し数(勝ち−負けの累計)の推移グラフの座標を求める(Issue #511)。
+
+    縦軸は0と実際の値を含む範囲に上下1ずつ余白を足す。範囲が広いときは目盛りを間引く。
+    """
+    runs = []
+    run = 0
+    for result in results:
+        run += 1 if result == "win" else -1 if result == "lose" else 0
+        runs.append(run)
+    low = min(0, *runs) - 1
+    high = max(0, *runs) + 1
+    span = high - low
+    step = 1 if span <= 8 else 2 if span <= 16 else 5
+
+    def y_of(value: int) -> float:
+        return round(_ROOM_CHART_TOP + (high - value) * (_ROOM_CHART_BOTTOM - _ROOM_CHART_TOP) / span, 1)
+
+    count = len(runs)
+    inner_left = _ROOM_CHART_LEFT + 20
+    inner_right = _ROOM_CHART_RIGHT - 20
+
+    def x_of(index: int) -> float:
+        if count == 1:
+            return round((inner_left + inner_right) / 2, 1)
+        return round(inner_left + index * (inner_right - inner_left) / (count - 1), 1)
+
+    points = []
+    for index, (result, value) in enumerate(zip(results, runs)):
+        number = index + 1
+        show_label = count <= _ROOM_CHART_ALL_LABELS_MAX_MATCHES or number == 1 or number % 5 == 0
+        points.append(
+            {
+                "x": x_of(index),
+                "y": y_of(value),
+                "fill": _MATCH_RESULT_BADGE_COLORS.get(result, "#898781"),
+                "label": str(number) if show_label else "",
+            }
+        )
+    grid_lines = [
+        {
+            "y": y_of(value),
+            "label": f"+{value}" if value > 0 else str(value),
+            "is_zero": value == 0,
+        }
+        for value in range(low, high + 1)
+        if value % step == 0
+    ]
+    final = runs[-1]
+    return {
+        "width": _ROOM_CHART_WIDTH,
+        "height": _ROOM_CHART_HEIGHT,
+        "left": _ROOM_CHART_LEFT,
+        "right": _ROOM_CHART_RIGHT,
+        "label_y": _ROOM_CHART_HEIGHT - 4,
+        "grid_lines": grid_lines,
+        "points": points,
+        "polyline": " ".join(f"{p['x']},{p['y']}" for p in points),
+        "final_label": f"+{final}" if final > 0 else str(final),
+    }
+
+
+def _build_room_goal_ranking(goal_rows: list[sqlite3.Row]) -> list[dict]:
+    """得点者・アシスト者に名前が出た人ごとのゴール数・アシスト数(Issue #511)。
+
+    GOAL_RECORD_MODEにより名前がNULLのゴール(許可リスト外の伏せ字)は数えない。
+    どちらのチームの得点かは記録していないため区別しない。並びはゴール数→アシスト数→名前。
+    """
+    stats: dict[str, dict] = {}
+    for goal in goal_rows:
+        if goal["scorer_name"]:
+            stats.setdefault(goal["scorer_name"], {"goals": 0, "assists": 0})["goals"] += 1
+        if goal["assist_name"]:
+            stats.setdefault(goal["assist_name"], {"goals": 0, "assists": 0})["assists"] += 1
+    ordered = sorted(stats.items(), key=lambda item: (-item[1]["goals"], -item[1]["assists"], item[0]))
+    max_goals = max((value["goals"] for _, value in ordered), default=0)
+    ranking = []
+    for index, (name, value) in enumerate(ordered, start=1):
+        bar_px = round(value["goals"] / max_goals * _ROOM_RANKING_BAR_MAX_PX) if max_goals else 0
+        ranking.append({"rank": index, "name": name, **value, "bar_px": bar_px})
+    return ranking
+
+
 def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
-    """専用部屋の個別ページ(/private-rooms/{id}、Issue #509)の表示内容を組み立てる。
+    """専用部屋の個別ページ(/private-rooms/{id}、Issue #509/#511)の表示内容を組み立てる。
 
     記録対象の試合が無い部屋(一覧に出ない部屋)はNoneを返す。
     """
@@ -2170,23 +2268,52 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
         if row is None:
             return None
         match_rows = fetch_private_room_matches(conn, room_id)
+        goal_rows = fetch_private_room_goals(conn, room_id)
     finally:
         conn.close()
-    matches = [
-        {
-            "no": index,
-            "recorded_at": datetime.fromisoformat(match["detected_at"]).strftime("%H:%M:%S"),
-            "result": match["result"],
-            "result_label": _MATCH_RESULT_LABELS.get(match["result"], match["result"]),
-            "score": (
-                f"{match['score_mine']}-{match['score_opponent']}"
-                if match["score_mine"] is not None and match["score_opponent"] is not None
-                else None
-            ),
-        }
-        for index, match in enumerate(match_rows, start=1)
-    ]
-    return {"room": _private_room_summary(row), "matches": matches}
+    goal_counts: dict[int, int] = {}
+    for goal in goal_rows:
+        goal_counts[goal["match_id"]] = goal_counts.get(goal["match_id"], 0) + 1
+    matches = []
+    goals_for = goals_against = 0
+    scored_match_count = 0
+    for index, match in enumerate(match_rows, start=1):
+        has_score = match["score_mine"] is not None and match["score_opponent"] is not None
+        if has_score:
+            scored_match_count += 1
+            goals_for += match["score_mine"]
+            goals_against += match["score_opponent"]
+        matches.append(
+            {
+                "no": index,
+                "recorded_at": datetime.fromisoformat(match["detected_at"]).strftime("%H:%M:%S"),
+                "result": match["result"],
+                "result_label": _MATCH_RESULT_LABELS.get(match["result"], match["result"]),
+                "badge_letter": {"win": "W", "lose": "L", "draw": "D"}.get(match["result"], "?"),
+                "badge_color": _MATCH_RESULT_BADGE_COLORS.get(match["result"], "#898781"),
+                "score": f"{match['score_mine']}-{match['score_opponent']}" if has_score else None,
+                "goal_count": goal_counts.get(match["id"], 0),
+                "interrupted": bool(match["interrupted"]),
+            }
+        )
+    room = _private_room_summary(row)
+    started_at_value = row["started_at"]
+    return {
+        "room": room,
+        "matches": matches,
+        # スコアのある試合・中断した試合が無い部屋では、まとめにその項目を出さない
+        "goals_for_against": f"{goals_for}-{goals_against}" if scored_match_count else None,
+        "interrupted_count": sum(1 for match in matches if match["interrupted"]),
+        "run_chart": _build_room_run_chart([match["result"] for match in matches]),
+        "goal_ranking": _build_room_goal_ranking(goal_rows),
+        # 編集欄の初期値。開始時刻は入力済みの値だけを入れ、自動の場合は空欄にする
+        "edit_started_at": (
+            datetime.fromisoformat(started_at_value).astimezone(JST).strftime("%Y-%m-%dT%H:%M")
+            if started_at_value
+            else ""
+        ),
+        "auto_started_at": _format_private_room_started_at(row["first_detected_at"]),
+    }
 
 
 def _private_room_status() -> dict:
@@ -2621,13 +2748,51 @@ def create_app(db_path: Path) -> FastAPI:
         return _TEMPLATES.TemplateResponse(request, "private_rooms.html", context)
 
     @app.get("/private-rooms/{room_id}")
-    def private_room_detail(request: Request, room_id: int):
-        """専用部屋の個別ページ(Issue #509では試合の一覧だけの最小限のもの)。"""
+    def private_room_detail(
+        request: Request, room_id: int, status: Optional[str] = None, error: Optional[str] = None
+    ):
+        """専用部屋の個別ページ(Issue #509/#511)。"""
         context = _build_private_room_context(db_path, room_id)
         if context is None:
             raise HTTPException(status_code=404, detail="専用部屋が見つかりません")
         context["private_rooms_css_version"] = _static_asset_version("private_rooms.css")
+        context["status"] = status
+        context["error"] = error
         return _TEMPLATES.TemplateResponse(request, "private_room.html", context)
+
+    @app.post("/private-rooms/{room_id}")
+    def private_room_update(
+        room_id: int,
+        title: str = Form(""),
+        host_name: str = Form(""),
+        started_at: str = Form(""),
+    ):
+        """専用部屋のタイトル・主催者名・開始時刻を保存する(Issue #511)。
+
+        空欄はNULLとして保存する。開始時刻を空欄にすると、自動(最初の試合の記録時刻)に戻る。
+        """
+        started_at_value = None
+        if started_at.strip():
+            try:
+                started_at_value = datetime.strptime(started_at.strip(), "%Y-%m-%dT%H:%M").replace(tzinfo=JST)
+            except ValueError:
+                return RedirectResponse(
+                    f"/private-rooms/{room_id}?error={quote('開始時刻の形式が正しくありません')}", status_code=303
+                )
+        conn = _connect(db_path)
+        try:
+            update_private_room(
+                conn,
+                room_id,
+                title=title.strip() or None,
+                host_name=host_name.strip() or None,
+                started_at=started_at_value,
+            )
+        except ValueError:
+            raise HTTPException(status_code=404, detail="専用部屋が見つかりません")
+        finally:
+            conn.close()
+        return RedirectResponse(f"/private-rooms/{room_id}?status=saved", status_code=303)
 
     @app.get("/health-check")
     def health_check(request: Request, status: Optional[str] = None, error: Optional[str] = None):

@@ -83,7 +83,7 @@ h1 {
 }
 
 .pr-match-row {
-    grid-template-columns: 56px 96px 72px minmax(0, 1fr);
+    grid-template-columns: 48px 96px 80px 70px minmax(0, 1fr);
     padding: 8px 14px;
 }
 
@@ -151,4 +151,216 @@ h1 {
     margin: 0;
     font-size: 12px;
     color: #666;
+}
+
+/* Issue #511: 個別ページ(縦1列) */
+.pr-detail {
+    gap: 18px;
+}
+
+.pr-detail-head {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pr-detail-title {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.pr-detail-title h1 {
+    font-size: 18px;
+}
+
+.pr-detail-meta {
+    font-size: 13px;
+    color: #555;
+}
+
+.pr-edit-toggle {
+    font-size: 12px;
+    padding: 4px 12px;
+    border: 1px solid #1a73e8;
+    border-radius: 4px;
+    background: #fff;
+    color: #1a73e8;
+    cursor: pointer;
+}
+
+.pr-edit-toggle[aria-expanded="true"] {
+    border-color: #c4c7cc;
+    background: #f5f5f5;
+    color: #555;
+}
+
+.pr-edit-form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-width: 480px;
+    padding: 14px;
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+    background: #fafbfc;
+}
+
+.pr-edit-form[hidden] {
+    display: none;
+}
+
+.pr-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.pr-field label {
+    font-size: 13px;
+    color: #444;
+}
+
+.pr-field input {
+    font-size: 14px;
+    padding: 6px 8px;
+    border: 1px solid #c4c7cc;
+    border-radius: 4px;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.pr-field input[type="datetime-local"] {
+    max-width: 240px;
+}
+
+.pr-save {
+    font-size: 14px;
+    padding: 8px 20px;
+    border: none;
+    border-radius: 4px;
+    background: #1a73e8;
+    color: #fff;
+    cursor: pointer;
+}
+
+.pr-message {
+    margin: 0;
+    font-size: 13px;
+    color: #1e7a34;
+}
+
+.pr-message-error {
+    color: #b3261e;
+}
+
+.pr-detail-summary {
+    gap: 22px;
+}
+
+.pr-detail-summary b {
+    font-size: 18px;
+}
+
+.pr-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.pr-section h2 {
+    margin: 0;
+    font-size: 14px;
+}
+
+.pr-badges {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+/* 色は直近試合結果ログ(/overlay/match-log)のバッジと揃える */
+.pr-badge {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.pr-chart {
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+    padding: 12px;
+}
+
+.pr-chart svg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.pr-chart-grid {
+    stroke: #eef0f2;
+    stroke-width: 1;
+}
+
+.pr-chart-zero {
+    stroke: #9aa0a6;
+    stroke-width: 1;
+}
+
+.pr-chart-label {
+    font-size: 11px;
+    fill: #666;
+}
+
+.pr-chart-line {
+    fill: none;
+    stroke: #1a73e8;
+    stroke-width: 2.5;
+}
+
+.pr-ranking-row {
+    grid-template-columns: 32px minmax(0, 1fr) 56px 64px;
+    padding: 8px 14px;
+}
+
+.pr-ranking-name {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.pr-ranking-name > span:first-child {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pr-ranking-bar {
+    flex: none;
+    height: 6px;
+    border-radius: 3px;
+    background: #5ec8ff;
+}
+
+.pr-goal-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.pr-tag-interrupted {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: #fff4e0;
+    color: #8a5300;
 }
