@@ -652,18 +652,20 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum, auto
-from logging import getLogger
+from logging import DEBUG, getLogger
 from typing import Callable, NamedTuple, Optional
 
 import numpy as np
 
 from nss_tracker.config import get_goal_record_mode, get_room_type, is_allowed_player
+from nss_tracker.detection import goal as goal_detection
 from nss_tracker.detection.banner import BannerResult, classify_banner
 from nss_tracker.detection.center_score import LEFT_ROI as CENTER_SCORE_LEFT_ROI
 from nss_tracker.detection.center_score import RIGHT_ROI as CENTER_SCORE_RIGHT_ROI
 from nss_tracker.detection.center_score import ocr_digit, read_center_score
 from nss_tracker.detection.goal import (
     confirm_goal_text,
+    goal_banner_hsv,
     is_goal_event,
     is_own_goal_event,
     read_assist_name,
@@ -790,6 +792,81 @@ DEFAULT_CENTER_SCORE_STABLE_SECONDS = get_detection_value("match_state", "CENTER
 # 検知ループが一時的に遅くなっても数え直しにならないよう、フレーム間隔より十分長くする
 # (同じ値の読み取り同士をつなぐだけなので、長くしても誤った値を採用することは無い)
 DEFAULT_CENTER_SCORE_GAP_SECONDS = get_detection_value("match_state", "CENTER_SCORE_GAP_SECONDS", 0.5)
+
+
+class _GoalBannerSpanLog:
+    """「ゴール!」帯らしい色の区間ごとに、色判定の経過をDEBUGログへ1行出す(Issue #502)。
+
+    2026-11-29の配信で、ローカル録画なら検知できるゴールを本番(Virtual Camera)だけで
+    見逃した。INFOログからは「色判定(is_goal_event)が1.0秒続かなかった」までしか
+    分からず、色がずれたのか・帯の途中で判定が途切れたのか・検知ループが止まったのかを
+    区別できなかったため、ROIの彩度・明度がSAT_MIN/VAL_MIN以上(色相は問わない)の
+    区間を1つの単位として、長さ・色判定を通ったフレーム数・H/S/Vの範囲・最大フレーム
+    間隔・確定したかを残す。色相を問わないのは、色相がずれて1フレームも色判定を
+    通らなかった場合も残すため。
+
+    0.3秒未満で色判定を1フレームも通らなかった区間は出さない(通常プレイ中の短い
+    ノイズ。11/28の録画50分で、この条件で残るのは1分に1行程度)。
+    """
+
+    MIN_LOGGED_SPAN_SECONDS = 0.3
+
+    def __init__(self) -> None:
+        self._reset()
+
+    def _reset(self) -> None:
+        self._started_at: Optional[float] = None
+        self._last_at: Optional[float] = None
+        self._frames = 0
+        self._positive_frames = 0
+        self._max_gap = 0.0
+        self._hsv_min: Optional[list[float]] = None
+        self._hsv_max: Optional[list[float]] = None
+        self._confirmed = False
+
+    def observe(self, hsv: tuple[float, float, float], positive: bool, confirmed: bool, now: float) -> None:
+        _h, s, v = hsv
+        if s < goal_detection.SAT_MIN or v < goal_detection.VAL_MIN:
+            self.flush(now)
+            return
+        if self._started_at is None:
+            self._started_at = now
+            self._hsv_min = list(hsv)
+            self._hsv_max = list(hsv)
+        else:
+            self._max_gap = max(self._max_gap, now - self._last_at)
+            self._hsv_min = [min(a, b) for a, b in zip(self._hsv_min, hsv)]
+            self._hsv_max = [max(a, b) for a, b in zip(self._hsv_max, hsv)]
+        self._last_at = now
+        self._frames += 1
+        self._positive_frames += int(positive)
+        self._confirmed = self._confirmed or confirmed
+
+    def flush(self, now: Optional[float] = None) -> None:
+        """区間を閉じてログを出す。区間外のフレーム(now付き)・試合の区切り(now無し)で呼ぶ。"""
+        if self._started_at is None:
+            return
+        # 区間の長さは、区間外と分かったフレームまで(最後の区間内フレームの次の観測)で測る。
+        # 試合の区切りで閉じる場合は、最後の区間内フレームまでにする(その間ゴール検知は
+        # 呼ばれていないため、区切りの時刻まで測ると区間が実際より長く出る)
+        span = (now if now is not None else self._last_at) - self._started_at
+        if span >= self.MIN_LOGGED_SPAN_SECONDS or self._positive_frames > 0:
+            logger.debug(
+                "ゴール帯の色の区間: %.2f秒 %dフレーム(色判定OK %d) H%.1f-%.1f S%.0f-%.0f V%.0f-%.0f "
+                "最大フレーム間隔%.0fms ゴール確定=%s",
+                span,
+                self._frames,
+                self._positive_frames,
+                self._hsv_min[0],
+                self._hsv_max[0],
+                self._hsv_min[1],
+                self._hsv_max[1],
+                self._hsv_min[2],
+                self._hsv_max[2],
+                self._max_gap * 1000,
+                "あり" if self._confirmed else "なし",
+            )
+        self._reset()
 
 
 class _Debounce:
@@ -1131,6 +1208,8 @@ class MatchStateMachine:
         # Issue #327: ゴール検知のOCR一式(_run_goal_ocr)を_goal_ocr_executorで
         # 非同期実行するための状態。_goal_ocr_futureが非Noneの間は多重に投げない
         self._goal_ocr_future: Optional["concurrent.futures.Future"] = None
+        # Issue #502: ゴール帯の色判定の経過をDEBUGログに出す(_GoalBannerSpanLog参照)
+        self._goal_banner_span_log = _GoalBannerSpanLog()
         # Issue #430: 結果バナー確定時の試合前ランク読み取り(_run_rank_before_ocr)を
         # 待たずにTRACKING_RANKへ進むための状態。非Noneの間は結果待ち
         # (_poll_rank_before_ocr参照)
@@ -1609,12 +1688,16 @@ class MatchStateMachine:
                 logger.info("%d試合目 試合終了", self._session_match_no)
 
     def _check_for_goal(self, frame: np.ndarray, now: float) -> None:
-        if not is_goal_event(frame):
+        positive = is_goal_event(frame)
+        confirmed = self._goal_debounce.observe(True, now) if positive else False
+        # Issue #502: DEBUGのときだけ色を計算する(INFO以上では負荷を増やさない)
+        if logger.isEnabledFor(DEBUG):
+            self._goal_banner_span_log.observe(goal_banner_hsv(frame), positive, confirmed, now)
+        if not positive:
             self._goal_debounce.reset()
             self._goal_recorded_this_event = False
             return
 
-        confirmed = self._goal_debounce.observe(True, now)
         if confirmed and not self._goal_recorded_this_event and self._score_window_until is None:
             # Issue #493: このあと画面中央に出るスコア表示を読み始める。
             # 色ベースの候補判定の段階で始める(得点者名のOCR確認を待つと表示を
@@ -2360,6 +2443,7 @@ class MatchStateMachine:
         self._pending_goals = []
         self._goal_debounce.reset()
         self._goal_recorded_this_event = False
+        self._goal_banner_span_log.flush()
         self._reset_center_score()
         self._pending_vs_mine_ranks = []
         self._pending_vs_opponent_ranks = []

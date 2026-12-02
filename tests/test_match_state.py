@@ -1792,6 +1792,93 @@ def test_goal_banner_shown_continuously_records_only_one_goal(monkeypatch):
     assert len(machine._pending_goals) == 1
 
 
+def _goal_banner_frame(hsv):
+    """「ゴール!」帯のROI(左右2領域)を指定したHSVの単色で塗ったフレームを作る。"""
+    from nss_tracker.detection import goal as goal_detection
+
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    bgr = cv2.cvtColor(np.uint8([[hsv]]), cv2.COLOR_HSV2BGR)[0, 0]
+    for x1, y1, x2, y2 in (goal_detection.BANNER_ROI_LEFT, goal_detection.BANNER_ROI_RIGHT):
+        frame[y1:y2, x1:x2] = bgr
+    return frame
+
+
+def _goal_span_log_machine(monkeypatch):
+    monkeypatch.setattr(match_state_module, "confirm_goal_text", lambda frame: True)
+    monkeypatch.setattr(match_state_module, "is_own_goal_event", lambda frame: False)
+    monkeypatch.setattr(match_state_module, "read_scorer_name", lambda frame: ("Alice", 0.95))
+    monkeypatch.setattr(match_state_module, "read_assist_name", lambda frame: None)
+    monkeypatch.setattr(match_state_module, "classify_banner", lambda frame: None)
+    monkeypatch.setattr(match_state_module, "is_vs_screen", lambda frame: False)
+    monkeypatch.setattr(match_state_module, "is_match_end_screen", lambda frame: False)
+    monkeypatch.setattr(match_state_module, "is_full_blackout", lambda frame: False)
+    monkeypatch.setattr(match_state_module, "read_center_score", lambda frame: None)
+    monkeypatch.setenv("GOAL_RECORD_MODE", "allowlist")
+    machine = MatchStateMachine(now_fn=FakeClock(step=0.1), goal_confirm_seconds=1.0)
+    _mark_vs_screen_confirmed(machine)
+    return machine
+
+
+def _goal_span_logs(caplog):
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith("ゴール帯の色の区間")]
+
+
+def test_goal_banner_span_is_logged_at_debug_level(monkeypatch, caplog):
+    """Issue #502: 帯の色の区間ごとに、色判定を通ったフレーム数と確定の有無がDEBUGログに出る。"""
+    machine = _goal_span_log_machine(monkeypatch)
+    banner = _goal_banner_frame((162, 143, 251))
+    plain = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    caplog.set_level(logging.DEBUG, logger="nss_tracker")
+    for frame in [plain] + [banner] * 15 + [plain]:
+        machine.process_frame(frame)
+
+    logs = _goal_span_logs(caplog)
+    assert len(logs) == 1
+    assert "15フレーム(色判定OK 15)" in logs[0]
+    assert "ゴール確定=あり" in logs[0]
+
+
+def test_goal_banner_span_with_off_hue_is_logged_without_confirmation(monkeypatch, caplog):
+    """Issue #502: 彩度・明度は帯らしいが色相が範囲外(色判定を1度も通らない)区間も残る。"""
+    machine = _goal_span_log_machine(monkeypatch)
+    off_hue = _goal_banner_frame((140, 143, 251))
+    plain = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    caplog.set_level(logging.DEBUG, logger="nss_tracker")
+    for frame in [plain] + [off_hue] * 15 + [plain]:
+        machine.process_frame(frame)
+
+    logs = _goal_span_logs(caplog)
+    assert len(logs) == 1
+    assert "(色判定OK 0)" in logs[0]
+    assert "ゴール確定=なし" in logs[0]
+
+
+def test_short_goal_banner_like_noise_is_not_logged(monkeypatch, caplog):
+    """Issue #502: 0.3秒未満で色判定を1度も通らない区間(通常プレイ中のノイズ)は出さない。"""
+    machine = _goal_span_log_machine(monkeypatch)
+    off_hue = _goal_banner_frame((140, 143, 251))
+    plain = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    caplog.set_level(logging.DEBUG, logger="nss_tracker")
+    for frame in [plain] + [off_hue] * 2 + [plain]:
+        machine.process_frame(frame)
+
+    assert _goal_span_logs(caplog) == []
+
+
+def test_goal_banner_span_is_not_measured_above_debug_level(monkeypatch, caplog):
+    """Issue #502: INFO以上では色の計算自体をしない(ログも出ない)。"""
+    machine = _goal_span_log_machine(monkeypatch)
+    calls = []
+    monkeypatch.setattr(match_state_module, "goal_banner_hsv", lambda frame: calls.append(1) or (0.0, 0.0, 0.0))
+    banner = _goal_banner_frame((162, 143, 251))
+    caplog.set_level(logging.INFO, logger="nss_tracker")
+    for _ in range(15):
+        machine.process_frame(banner)
+
+    assert calls == []
+    assert _goal_span_logs(caplog) == []
+
+
 def test_goal_candidate_rejected_by_ocr_is_not_recorded(monkeypatch):
     """is_goal_event(色ベース)がTrueでも、confirm_goal_text(OCR)がFalseを返す場合
     (青空・スタジアム天蓋の映り込み等、Issue #186参照)は記録されないことを確認する。

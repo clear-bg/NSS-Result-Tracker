@@ -101,6 +101,29 @@ _ASSIST_LABEL_VARIANTS = {"アシスト"}
 _OWN_GOAL_LABEL_VARIANTS = {"オウンゴール"}
 
 
+def goal_banner_hsv(
+    frame: np.ndarray,
+    roi_left: tuple[int, int, int, int] = BANNER_ROI_LEFT,
+    roi_right: tuple[int, int, int, int] = BANNER_ROI_RIGHT,
+) -> tuple[float, float, float]:
+    """is_goal_event()が判定に使う、左右2領域を合わせたHSVの平均値を返す。
+
+    Issue #502: ゴールの見逃しを調べるためのDEBUGログ(state/match_state.py)でも使う。
+    """
+    x1, y1, x2, y2 = roi_left
+    crop_left = frame[y1:y2, x1:x2]
+    x1, y1, x2, y2 = roi_right
+    crop_right = frame[y1:y2, x1:x2]
+    combined = np.concatenate([crop_left.reshape(-1, 3), crop_right.reshape(-1, 3)], axis=0)
+    if combined.size == 0:
+        # ROIがフレームの外(1920x1080より小さいフレーム)の場合。DEBUGログ用の計測で
+        # 検知ループを止めないよう、帯ではない値を返す
+        return 0.0, 0.0, 0.0
+    hsv = cv2.cvtColor(combined.reshape(1, -1, 3), cv2.COLOR_BGR2HSV).reshape(-1, 3)
+    h, s, v = hsv.mean(axis=0)
+    return float(h), float(s), float(v)
+
+
 def is_goal_event(
     frame: np.ndarray,
     roi_left: tuple[int, int, int, int] = BANNER_ROI_LEFT,
@@ -111,14 +134,7 @@ def is_goal_event(
     左右2箇所(バナーの斜め境界・文字・キャラクターを避けた完全に単色の領域)を
     まとめて1つのサンプルとして平均を取る(Issue #141)。
     """
-    x1, y1, x2, y2 = roi_left
-    crop_left = frame[y1:y2, x1:x2]
-    x1, y1, x2, y2 = roi_right
-    crop_right = frame[y1:y2, x1:x2]
-    combined = np.concatenate([crop_left.reshape(-1, 3), crop_right.reshape(-1, 3)], axis=0)
-    hsv = cv2.cvtColor(combined.reshape(1, -1, 3), cv2.COLOR_BGR2HSV).reshape(-1, 3)
-    h, s, v = hsv.mean(axis=0)
-
+    h, s, v = goal_banner_hsv(frame, roi_left, roi_right)
     if s < SAT_MIN or v < VAL_MIN:
         return False
     return (BLUE_HUE_RANGE[0] <= h <= BLUE_HUE_RANGE[1]) or (RED_HUE_RANGE[0] <= h <= RED_HUE_RANGE[1])
