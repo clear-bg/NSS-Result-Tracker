@@ -6,15 +6,18 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from nss_tracker import private_room
+from nss_tracker import match_activity, private_room
 from nss_tracker.database.db import (
     connect,
     create_session,
+    fetch_adjacent_private_rooms,
     fetch_private_room,
     fetch_private_room_matches,
     fetch_private_rooms,
+    merge_private_rooms,
     save_match_result,
     set_match_excluded,
+    split_private_room,
     update_private_room,
 )
 from nss_tracker.state.match_state import MatchResult
@@ -333,3 +336,207 @@ def test_private_room_edit_unknown_room_returns_404(client_and_conn):
     client, _ = client_and_conn
 
     assert client.post("/private-rooms/999", data={"title": "x"}).status_code == 404
+
+
+# --- Issue #513: 部屋を分ける・つなげる ---
+
+
+def _two_rooms(conn):
+    """同じ起動の中に、試合2つずつの部屋を2つ作る。"""
+    session_id = create_session(conn)
+    a1 = _save(conn, session_id, 0)
+    a2 = _save(conn, session_id, 5, "lose")
+    private_room.request_new_room()
+    b1 = _save(conn, session_id, 30)
+    b2 = _save(conn, session_id, 35)
+    return (a1, a2, b1, b2)
+
+
+def test_split_private_room_moves_later_matches_to_new_room():
+    conn = connect(":memory:")
+    session_id = create_session(conn)
+    m1 = _save(conn, session_id, 0)
+    m2 = _save(conn, session_id, 5)
+    m3 = _save(conn, session_id, 10)
+    room_id = _room_of(conn, m1)
+    update_private_room(conn, room_id, title="元の部屋", host_name="ホスト", started_at=None)
+
+    new_room_id = split_private_room(conn, room_id, m2)
+
+    assert _room_of(conn, m1) == room_id
+    assert _room_of(conn, m2) == _room_of(conn, m3) == new_room_id
+    new_room = conn.execute("SELECT * FROM private_rooms WHERE id = ?", (new_room_id,)).fetchone()
+    assert (new_room["title"], new_room["host_name"], new_room["session_id"]) == (None, None, session_id)
+    assert fetch_private_room(conn, room_id)["title"] == "元の部屋"
+
+
+def test_split_private_room_moves_excluded_matches_by_order():
+    conn = connect(":memory:")
+    session_id = create_session(conn)
+    m1 = _save(conn, session_id, 0)
+    m2 = _save(conn, session_id, 5)
+    excluded = _save(conn, session_id, 10)
+    set_match_excluded(conn, excluded, True)
+
+    new_room_id = split_private_room(conn, _room_of(conn, m1), m2)
+
+    assert _room_of(conn, excluded) == new_room_id
+
+
+def test_split_private_room_rejects_first_match_and_other_rooms_match():
+    conn = connect(":memory:")
+    a1, _, b1, _ = _two_rooms(conn)
+
+    with pytest.raises(ValueError):
+        split_private_room(conn, _room_of(conn, a1), a1)
+    with pytest.raises(ValueError):
+        split_private_room(conn, _room_of(conn, a1), b1)
+
+
+def test_fetch_adjacent_private_rooms():
+    conn = connect(":memory:")
+    a1, _, b1, _ = _two_rooms(conn)
+    room_a, room_b = _room_of(conn, a1), _room_of(conn, b1)
+
+    previous_a, next_a = fetch_adjacent_private_rooms(conn, room_a)
+    previous_b, next_b = fetch_adjacent_private_rooms(conn, room_b)
+
+    assert previous_a is None and next_a["id"] == room_b
+    assert previous_b["id"] == room_a and next_b is None
+
+
+def test_merge_private_rooms_keeps_earlier_values_and_fills_blanks():
+    conn = connect(":memory:")
+    a1, a2, b1, b2 = _two_rooms(conn)
+    room_a, room_b = _room_of(conn, a1), _room_of(conn, b1)
+    update_private_room(conn, room_a, title="先の部屋", host_name=None, started_at=None)
+    later_start = _BASE_TIME + timedelta(minutes=29)
+    update_private_room(conn, room_b, title="後の部屋", host_name="後のホスト", started_at=later_start)
+
+    merge_private_rooms(conn, room_a, room_b)
+
+    assert {_room_of(conn, match_id) for match_id in (a1, a2, b1, b2)} == {room_a}
+    merged = conn.execute("SELECT * FROM private_rooms WHERE id = ?", (room_a,)).fetchone()
+    assert (merged["title"], merged["host_name"], merged["started_at"]) == ("先の部屋", "後のホスト", None)
+    # 試合が無くなった部屋は削除しない
+    assert conn.execute("SELECT COUNT(*) FROM private_rooms WHERE id = ?", (room_b,)).fetchone()[0] == 1
+    assert [row["id"] for row in fetch_private_rooms(conn)] == [room_a]
+
+
+def test_merge_private_rooms_rejects_non_adjacent_rooms():
+    conn = connect(":memory:")
+    a1, _, b1, _ = _two_rooms(conn)
+    private_room.request_new_room()
+    c1 = _save(conn, conn.execute("SELECT session_id FROM matches WHERE id = ?", (a1,)).fetchone()[0], 60)
+
+    with pytest.raises(ValueError):
+        merge_private_rooms(conn, _room_of(conn, a1), _room_of(conn, c1))
+    with pytest.raises(ValueError):
+        merge_private_rooms(conn, _room_of(conn, b1), _room_of(conn, a1))
+
+
+def test_merge_private_rooms_across_sessions():
+    conn = connect(":memory:")
+    first = _save(conn, create_session(conn), 0)
+    second = _save(conn, create_session(conn), 20)
+    assert _room_of(conn, first) != _room_of(conn, second)
+
+    merge_private_rooms(conn, _room_of(conn, first), _room_of(conn, second))
+
+    assert _room_of(conn, second) == _room_of(conn, first)
+
+
+def test_new_match_after_merge_joins_merged_room():
+    conn = connect(":memory:")
+    session_id = create_session(conn)
+    first = _save(conn, session_id, 0)
+    private_room.request_new_room()
+    second = _save(conn, session_id, 20)
+    merge_private_rooms(conn, _room_of(conn, first), _room_of(conn, second))
+
+    third = _save(conn, session_id, 25)
+
+    assert _room_of(conn, third) == _room_of(conn, first)
+
+
+def test_private_room_page_shows_split_and_merge_controls(client_and_conn):
+    client, conn = client_and_conn
+    a1, a2, b1, _ = _two_rooms(conn)
+
+    text = client.get(f"/private-rooms/{_room_of(conn, b1)}").text
+
+    assert "部屋を分ける・つなげる" in text
+    assert 'id="pr-manage" hidden' in text
+    assert f'name="match_id" value="{a1}"' not in text
+    assert f'name="target_room_id" value="{_room_of(conn, a1)}"' in text
+    assert "間隔 25分後" in text
+    assert "つなげられる部屋がありません" in text  # 次の部屋は無い
+    # 部屋の1試合目には「ここから分ける」を出さない
+    text_a = client.get(f"/private-rooms/{_room_of(conn, a1)}").text
+    assert f'value="{a2}"' in text_a and f'name="match_id" value="{a1}"' not in text_a
+
+
+def test_private_room_split_route(client_and_conn):
+    client, conn = client_and_conn
+    session_id = create_session(conn)
+    m1 = _save(conn, session_id, 0)
+    m2 = _save(conn, session_id, 5)
+    room_id = _room_of(conn, m1)
+
+    response = client.post(f"/private-rooms/{room_id}/split", data={"match_id": m2}, follow_redirects=False)
+
+    new_room_id = _room_of(conn, m2)
+    assert new_room_id != room_id
+    assert response.headers["location"] == f"/private-rooms/{room_id}?status=split&new_room={new_room_id}"
+    assert f'href="/private-rooms/{new_room_id}"' in client.get(response.headers["location"]).text
+
+
+def test_private_room_split_route_rejects_first_match(client_and_conn):
+    client, conn = client_and_conn
+    m1 = _save(conn, create_session(conn), 0)
+    room_id = _room_of(conn, m1)
+
+    response = client.post(f"/private-rooms/{room_id}/split", data={"match_id": m1}, follow_redirects=False)
+
+    assert "error=" in response.headers["location"]
+    assert _room_of(conn, m1) == room_id
+
+
+def test_private_room_merge_route_redirects_to_earlier_room(client_and_conn):
+    client, conn = client_and_conn
+    a1, _, b1, _ = _two_rooms(conn)
+    room_a, room_b = _room_of(conn, a1), _room_of(conn, b1)
+
+    response = client.post(f"/private-rooms/{room_b}/merge", data={"target_room_id": room_a}, follow_redirects=False)
+
+    assert response.headers["location"] == f"/private-rooms/{room_a}?status=merged"
+    assert _room_of(conn, b1) == room_a
+    assert client.get(f"/private-rooms/{room_b}").status_code == 404
+
+
+def test_private_room_merge_route_rejects_non_adjacent(client_and_conn):
+    client, conn = client_and_conn
+    a1, _, b1, _ = _two_rooms(conn)
+
+    response = client.post(
+        f"/private-rooms/{_room_of(conn, a1)}/merge", data={"target_room_id": 999}, follow_redirects=False
+    )
+
+    assert "error=" in response.headers["location"]
+    assert _room_of(conn, b1) != _room_of(conn, a1)
+
+
+def test_private_room_split_and_merge_blocked_while_in_progress(client_and_conn, monkeypatch):
+    client, conn = client_and_conn
+    a1, a2, b1, _ = _two_rooms(conn)
+    room_a, room_b = _room_of(conn, a1), _room_of(conn, b1)
+    monkeypatch.setattr(match_activity, "is_in_progress", lambda: True)
+
+    split = client.post(f"/private-rooms/{room_a}/split", data={"match_id": a2}, follow_redirects=False)
+    merge = client.post(f"/private-rooms/{room_a}/merge", data={"target_room_id": room_b}, follow_redirects=False)
+
+    assert "error=" in split.headers["location"] and "error=" in merge.headers["location"]
+    assert _room_of(conn, a2) == room_a and _room_of(conn, b1) == room_b
+    page = client.get(f"/private-rooms/{room_a}").text
+    assert "試合の処理中は部屋を分ける・つなげる操作ができません" in page
+    assert "disabled>ここから分ける" in page
