@@ -91,13 +91,44 @@ h2 {
     margin: 0 0 8px;
 }
 
-.admin-overlay-links {
-    list-style: none;
-    margin: 0 0 24px;
-    padding: 0;
+/* Issue #505: ページのリンクを性質ごとのグループの枠で分ける */
+.admin-link-groups {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 12px;
+    margin-bottom: 24px;
+}
+
+.admin-link-group {
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.admin-link-group-title {
+    font-size: 12px;
+    color: #444;
+    background: #f6f7f9;
+    padding: 6px 10px;
+    border-bottom: 1px solid #e3e6ea;
+}
+
+/* 折りたたみ(配信ウィジェット)は、閉じている間は見出しの下線を出さない */
+details.admin-link-group:not([open]) > .admin-link-group-title {
+    border-bottom: none;
+}
+
+details.admin-link-group > summary {
+    cursor: pointer;
+}
+
+.admin-overlay-links {
+    list-style: none;
+    margin: 0;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
 }
 
 .admin-overlay-links a {

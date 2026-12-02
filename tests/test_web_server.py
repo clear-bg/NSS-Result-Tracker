@@ -2968,9 +2968,10 @@ def test_admin_get_persists_collapsed_state_across_reloads(tmp_path: Path):
 
 
 def test_admin_get_shows_dashboard_heading_before_settings_heading(tmp_path: Path):
-    """Issue #314: 見出し構成を「配信ダッシュボード」→「配信ウィジェット一覧」→
+    """Issue #314: 見出し構成を「配信ダッシュボード」→「ページ一覧」→
     設定の順に再構成したことを確認する(Issue #410でフォーム統合に伴い
-    見出しが「配信中の設定」から「配信設定」になった)。
+    見出しが「配信中の設定」から「配信設定」に、Issue #505で「配信ウィジェット一覧」が
+    「ページ一覧」になった)。
     """
     client = TestClient(create_app(tmp_path / "test.db"))
 
@@ -2979,9 +2980,44 @@ def test_admin_get_shows_dashboard_heading_before_settings_heading(tmp_path: Pat
     assert response.status_code == 200
     assert "<h1>配信ダッシュボード</h1>" in response.text
     dashboard_index = response.text.index("配信ダッシュボード")
-    widget_list_index = response.text.index("配信ウィジェット一覧")
+    widget_list_index = response.text.index("<h2>ページ一覧</h2>")
     settings_index = response.text.index("配信設定")
     assert dashboard_index < widget_list_index < settings_index
+
+
+def test_admin_link_groups_are_ordered_and_widgets_collapsed(tmp_path: Path):
+    """Issue #505: 入力・修正→記録を見る→配信ウィジェット(既定で閉じる)の順に並べる。"""
+    client = TestClient(create_app(tmp_path / "test.db"))
+
+    text = client.get("/admin").text
+
+    order = [
+        text.index("記録の入力・修正"),
+        text.index('href="/rank-entry"'),
+        text.index('href="/health-check"'),
+        text.index('href="/match-entry"'),
+        text.index("記録を見る"),
+        text.index('href="/private-rooms"'),
+        text.index('<details class="admin-link-group" id="admin-widget-links">'),
+        text.index("/overlay/"),
+        text.index("<h2>システム</h2>"),
+    ]
+    assert order == sorted(order)
+    # 既定で閉じる(open属性を付けない)。開閉状態はlocalStorageで記憶する
+    assert '<details class="admin-link-group" id="admin-widget-links" open' not in text
+    assert f"配信ウィジェット({len(_OVERLAY_WIDGET_LABELS)})" in text
+    assert "nss-admin-widget-links-open" in text
+
+
+def test_admin_page_link_groups_rejects_unregistered_path(tmp_path: Path, monkeypatch):
+    """Issue #505: リンク先のルートが無ければ起動時に気づけるようにする。"""
+    monkeypatch.setattr(
+        "nss_tracker.web.server._ADMIN_PAGE_LINK_GROUPS",
+        (("記録を見る", (("/no-such-page", "存在しないページ"),)),),
+    )
+
+    with pytest.raises(RuntimeError, match="/no-such-page"):
+        create_app(tmp_path / "test.db")
 
 
 def test_overlay_widget_links_matches_registered_overlay_routes(tmp_path: Path):
