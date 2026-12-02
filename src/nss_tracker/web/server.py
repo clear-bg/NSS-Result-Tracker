@@ -221,7 +221,9 @@ from nss_tracker.database.db import (
     plan_manual_match_insert,
     connect as _connect_and_migrate,
     delete_match,
+    merge_private_rooms,
     set_match_excluded,
+    split_private_room,
     update_private_room,
     delete_rank_warning_ack,
     fetch_all_matches,
@@ -237,6 +239,7 @@ from nss_tracker.database.db import (
     fetch_next_match,
     fetch_oldest_pending_manual_rank_match,
     fetch_pending_manual_rank_match_count,
+    fetch_adjacent_private_rooms,
     fetch_private_room,
     fetch_private_room_goals,
     fetch_private_room_matches,
@@ -2269,6 +2272,7 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
             return None
         match_rows = fetch_private_room_matches(conn, room_id)
         goal_rows = fetch_private_room_goals(conn, room_id)
+        previous_row, next_row = fetch_adjacent_private_rooms(conn, room_id)
     finally:
         conn.close()
     goal_counts: dict[int, int] = {}
@@ -2285,6 +2289,7 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
             goals_against += match["score_opponent"]
         matches.append(
             {
+                "id": match["id"],
                 "no": index,
                 "recorded_at": datetime.fromisoformat(match["detected_at"]).strftime("%H:%M:%S"),
                 "result": match["result"],
@@ -2313,6 +2318,47 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
             else ""
         ),
         "auto_started_at": _format_private_room_started_at(row["first_detected_at"]),
+        # Issue #513: 部屋を分ける・つなげる
+        "in_progress": match_activity.is_in_progress(),
+        "previous_room": _adjacent_room_for_merge(previous_row, earlier=previous_row, later=row),
+        "next_room": _adjacent_room_for_merge(next_row, earlier=row, later=next_row),
+    }
+
+
+def _adjacent_room_for_merge(
+    neighbor: Optional[sqlite3.Row], *, earlier: Optional[sqlite3.Row], later: Optional[sqlite3.Row]
+) -> Optional[dict]:
+    """「前の部屋とつなげる」「次の部屋とつなげる」の表示内容(Issue #513)。
+
+    つなげると先の部屋(earlier)が残り、タイトル・主催者名は先の部屋の値、空欄の項目だけ
+    後の部屋(later)の値で埋まる。確認ダイアログに、2つの部屋の間隔と消える値を出す。
+    """
+    if neighbor is None or earlier is None or later is None:
+        return None
+    gap = datetime.fromisoformat(later["first_detected_at"]) - datetime.fromisoformat(earlier["last_detected_at"])
+    gap_minutes = max(0, round(gap.total_seconds() / 60))
+    if gap_minutes >= 60 * 24:
+        gap_text = f"{gap_minutes // (60 * 24)}日後"
+    elif gap_minutes >= 60:
+        gap_text = f"{gap_minutes // 60}時間{gap_minutes % 60}分後"
+    else:
+        gap_text = f"{gap_minutes}分後"
+    lost = []
+    if later["title"] and earlier["title"]:
+        lost.append(f"タイトル「{later['title']}」")
+    if later["host_name"] and earlier["host_name"]:
+        lost.append(f"主催者「{later['host_name']}」")
+    if later["started_at"]:
+        lost.append(f"開始時刻「{_format_private_room_started_at(later['started_at'])}」")
+    return {
+        "id": neighbor["id"],
+        "title": neighbor["title"],
+        "started_at": _format_private_room_started_at(neighbor["started_at"] or neighbor["first_detected_at"]),
+        "total": neighbor["total"],
+        "gap_text": gap_text,
+        "earlier_total": earlier["total"],
+        "later_total": later["total"],
+        "lost_text": "、".join(lost),
     }
 
 
@@ -2749,7 +2795,11 @@ def create_app(db_path: Path) -> FastAPI:
 
     @app.get("/private-rooms/{room_id}")
     def private_room_detail(
-        request: Request, room_id: int, status: Optional[str] = None, error: Optional[str] = None
+        request: Request,
+        room_id: int,
+        status: Optional[str] = None,
+        error: Optional[str] = None,
+        new_room: Optional[int] = None,
     ):
         """専用部屋の個別ページ(Issue #509/#511)。"""
         context = _build_private_room_context(db_path, room_id)
@@ -2758,6 +2808,7 @@ def create_app(db_path: Path) -> FastAPI:
         context["private_rooms_css_version"] = _static_asset_version("private_rooms.css")
         context["status"] = status
         context["error"] = error
+        context["new_room_id"] = new_room
         return _TEMPLATES.TemplateResponse(request, "private_room.html", context)
 
     @app.post("/private-rooms/{room_id}")
@@ -2793,6 +2844,64 @@ def create_app(db_path: Path) -> FastAPI:
         finally:
             conn.close()
         return RedirectResponse(f"/private-rooms/{room_id}?status=saved", status_code=303)
+
+    def _private_room_change_blocked(room_id: int, action: str) -> Optional[RedirectResponse]:
+        """試合の処理中は部屋を分ける・つなげる操作を受け付けない(Issue #513)。"""
+        if not match_activity.is_in_progress():
+            return None
+        _logger.warning("専用部屋(private_rooms.id=%d)の%sを拒否しました: 試合の処理中です", room_id, action)
+        message = f"試合の処理中は部屋を{action}られません。試合が終わってから操作してください。"
+        return RedirectResponse(f"/private-rooms/{room_id}?error={quote(message)}", status_code=303)
+
+    @app.post("/private-rooms/{room_id}/split")
+    def private_room_split(room_id: int, match_id: int = Form(...)):
+        """指定した試合以降を新しい部屋に移す(Issue #513)。"""
+        blocked = _private_room_change_blocked(room_id, "分け")
+        if blocked is not None:
+            return blocked
+        conn = _connect(db_path)
+        try:
+            if fetch_private_room(conn, room_id) is None:
+                raise HTTPException(status_code=404, detail="専用部屋が見つかりません")
+            try:
+                new_room_id = split_private_room(conn, room_id, match_id)
+            except ValueError as error:
+                _logger.warning("専用部屋(private_rooms.id=%d)を分けられませんでした: %s", room_id, error)
+                return RedirectResponse(
+                    f"/private-rooms/{room_id}?error={quote('その試合からは分けられません。')}", status_code=303
+                )
+        finally:
+            conn.close()
+        return RedirectResponse(f"/private-rooms/{room_id}?status=split&new_room={new_room_id}", status_code=303)
+
+    @app.post("/private-rooms/{room_id}/merge")
+    def private_room_merge(room_id: int, target_room_id: int = Form(...)):
+        """時刻が隣り合う部屋とつなげる(Issue #513)。残るのは先の部屋で、そのページへ移る。"""
+        blocked = _private_room_change_blocked(room_id, "つなげ")
+        if blocked is not None:
+            return blocked
+        conn = _connect(db_path)
+        try:
+            if fetch_private_room(conn, room_id) is None:
+                raise HTTPException(status_code=404, detail="専用部屋が見つかりません")
+            previous_row, next_row = fetch_adjacent_private_rooms(conn, room_id)
+            if previous_row is not None and previous_row["id"] == target_room_id:
+                earlier_id, later_id = target_room_id, room_id
+            elif next_row is not None and next_row["id"] == target_room_id:
+                earlier_id, later_id = room_id, target_room_id
+            else:
+                _logger.warning(
+                    "専用部屋(private_rooms.id=%d)とつなげられませんでした: private_rooms.id=%d は隣り合う部屋ではありません",
+                    room_id,
+                    target_room_id,
+                )
+                return RedirectResponse(
+                    f"/private-rooms/{room_id}?error={quote('時刻が隣り合う部屋とだけつなげられます。')}", status_code=303
+                )
+            merge_private_rooms(conn, earlier_id, later_id)
+        finally:
+            conn.close()
+        return RedirectResponse(f"/private-rooms/{earlier_id}?status=merged", status_code=303)
 
     @app.get("/health-check")
     def health_check(request: Request, status: Optional[str] = None, error: Optional[str] = None):

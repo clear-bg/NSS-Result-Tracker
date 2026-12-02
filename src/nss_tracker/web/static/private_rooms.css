@@ -83,7 +83,7 @@ h1 {
 }
 
 .pr-match-row {
-    grid-template-columns: 48px 96px 80px 70px minmax(0, 1fr);
+    grid-template-columns: 48px 96px 80px 70px minmax(0, 1fr) auto;
     padding: 8px 14px;
 }
 
@@ -363,4 +363,64 @@ h1 {
     border-radius: 3px;
     background: #fff4e0;
     color: #8a5300;
+}
+
+/* Issue #513: 部屋を分ける・つなげる。「部屋を分ける・つなげる」を押したときだけ出す */
+.pr-manage {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+    background: #fafbfc;
+}
+
+.pr-manage[hidden] {
+    display: none;
+}
+
+.pr-merge-buttons {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.pr-merge-form {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.pr-merge-target {
+    font-size: 13px;
+    color: #444;
+}
+
+.pr-manage-button,
+.pr-split-button {
+    font-size: 12px;
+    padding: 4px 12px;
+    border: 1px solid #b3261e;
+    border-radius: 4px;
+    background: #fff;
+    color: #b3261e;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.pr-manage-button:disabled,
+.pr-split-button:disabled {
+    border-color: #c4c7cc;
+    color: #8a8f96;
+    cursor: not-allowed;
+}
+
+.pr-manage-only {
+    display: none;
+}
+
+.pr-manage-open .pr-manage-only {
+    display: block;
 }
