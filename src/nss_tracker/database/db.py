@@ -1327,6 +1327,7 @@ def update_match_fields(
 _PRIVATE_ROOM_SUMMARY_SELECT = """
     SELECT r.id, r.session_id, r.title, r.host_name, r.started_at,
            MIN(m.detected_at) AS first_detected_at,
+           MAX(m.detected_at) AS last_detected_at,
            COUNT(m.id) AS total,
            SUM(m.result = 'win') AS win,
            SUM(m.result = 'draw') AS draw,
@@ -1359,6 +1360,89 @@ def fetch_private_room_matches(conn: sqlite3.Connection, room_id: int) -> list[s
     return conn.execute(
         "SELECT * FROM matches WHERE private_room_id = ? AND excluded = 0 ORDER BY id", (room_id,)
     ).fetchall()
+
+
+def fetch_adjacent_private_rooms(
+    conn: sqlite3.Connection, room_id: int
+) -> tuple[Optional[sqlite3.Row], Optional[sqlite3.Row]]:
+    """一覧(fetch_private_rooms)で時刻が隣り合う部屋を(前の部屋, 次の部屋)で返す(Issue #513)。
+
+    「前」は開始時刻が古い側。一覧に出ない部屋の場合は(None, None)。
+    """
+    rooms = fetch_private_rooms(conn)  # 新しい順
+    for index, row in enumerate(rooms):
+        if row["id"] == room_id:
+            previous_room = rooms[index + 1] if index + 1 < len(rooms) else None
+            next_room = rooms[index - 1] if index > 0 else None
+            return previous_room, next_room
+    return None, None
+
+
+def split_private_room(conn: sqlite3.Connection, room_id: int, from_match_id: int) -> int:
+    """専用部屋の指定した試合以降を新しい部屋に移し、新しい部屋のidを返す(Issue #513)。
+
+    記録対象外の試合も、試合の順番(id)どおりに一緒に移す。新しい部屋のタイトル・主催者・
+    開始時刻は空欄で始める(別の部屋なら主催者も違うことが多いため)。元の部屋の入力内容は残す。
+    分けられるのは部屋の記録対象の試合のうち2試合目以降だけ(どちらの部屋にも試合が残るように)。
+    """
+    visible_ids = [row["id"] for row in fetch_private_room_matches(conn, room_id)]
+    if from_match_id not in visible_ids:
+        raise ValueError(f"matches.id={from_match_id} は専用部屋(private_rooms.id={room_id})の試合ではありません")
+    if visible_ids.index(from_match_id) == 0:
+        raise ValueError("部屋の1試合目からは分けられません")
+    session_id = conn.execute("SELECT session_id FROM matches WHERE id = ?", (from_match_id,)).fetchone()[0]
+    with conn:
+        new_room_id = _create_private_room(conn, session_id)
+        moved = conn.execute(
+            "UPDATE matches SET private_room_id = ? WHERE private_room_id = ? AND id >= ?",
+            (new_room_id, room_id, from_match_id),
+        ).rowcount
+    logger.info(
+        "専用部屋(private_rooms.id=%d)を分けました: matches.id=%d以降の%d試合を新しい部屋(private_rooms.id=%d)へ移しました",
+        room_id,
+        from_match_id,
+        moved,
+        new_room_id,
+    )
+    return new_room_id
+
+
+def merge_private_rooms(conn: sqlite3.Connection, earlier_room_id: int, later_room_id: int) -> None:
+    """時刻が隣り合う2つの専用部屋を、先の部屋へつなげる(Issue #513)。
+
+    後の部屋の試合をすべて先の部屋へ移す。タイトル・主催者名は先の部屋の値を残し、
+    先の部屋で空欄の項目だけ後の部屋の値で埋める。開始時刻は先の部屋の値のまま(後の部屋の
+    開始時刻で埋めると、先の部屋の試合より後の時刻が開始時刻になってしまうため)。
+    試合が無くなった後の部屋は削除しない(一覧に出さないだけ、Issue #506)。
+    """
+    _, next_room = fetch_adjacent_private_rooms(conn, earlier_room_id)
+    if next_room is None or next_room["id"] != later_room_id:
+        raise ValueError(
+            f"専用部屋(private_rooms.id={earlier_room_id})と(private_rooms.id={later_room_id})は時刻が隣り合っていません"
+        )
+    earlier = conn.execute("SELECT * FROM private_rooms WHERE id = ?", (earlier_room_id,)).fetchone()
+    later = conn.execute("SELECT * FROM private_rooms WHERE id = ?", (later_room_id,)).fetchone()
+    title = earlier["title"] or later["title"]
+    host_name = earlier["host_name"] or later["host_name"]
+    with conn:
+        moved = conn.execute(
+            "UPDATE matches SET private_room_id = ? WHERE private_room_id = ?",
+            (earlier_room_id, later_room_id),
+        ).rowcount
+        conn.execute(
+            "UPDATE private_rooms SET title = ?, host_name = ?, updated_at = ? WHERE id = ?",
+            (title, host_name, now_jst().isoformat(), earlier_room_id),
+        )
+    logger.info(
+        "専用部屋をつなげました: private_rooms.id=%d の%d試合を private_rooms.id=%d へ移しました"
+        "(後の部屋の title=%s host_name=%s started_at=%s)",
+        later_room_id,
+        moved,
+        earlier_room_id,
+        later["title"],
+        later["host_name"],
+        later["started_at"],
+    )
 
 
 def fetch_private_room_goals(conn: sqlite3.Connection, room_id: int) -> list[sqlite3.Row]:

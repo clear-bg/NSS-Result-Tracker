@@ -14,9 +14,12 @@
   <div class="pr-detail-title">
     <h1>{{ room.title or "（未設定）" }}</h1>
     <button type="button" class="pr-edit-toggle" id="pr-edit-toggle" aria-expanded="{{ 'true' if error else 'false' }}" aria-controls="pr-edit-form">{{ "編集を閉じる" if error else "編集" }}</button>
+    <button type="button" class="pr-edit-toggle" id="pr-manage-toggle" aria-expanded="false" aria-controls="pr-manage">部屋を分ける・つなげる</button>
   </div>
   <div class="pr-detail-meta">{{ room.started_at }} 開始{% if room.host_name %}・主催 {{ room.host_name }}{% endif %}</div>
   {% if status == "saved" %}<p class="pr-message">保存しました。</p>{% endif %}
+  {% if status == "split" %}<p class="pr-message">部屋を分けました。{% if new_room_id %}<a href="/private-rooms/{{ new_room_id }}">新しい部屋を開く</a>{% endif %}</p>{% endif %}
+  {% if status == "merged" %}<p class="pr-message">部屋をつなげました。</p>{% endif %}
   {% if error %}<p class="pr-message pr-message-error">{{ error }}</p>{% endif %}
   {# 誤って書き換えにくいよう、入力欄は「編集」を押したときだけ開く #}
   <form class="pr-edit-form" id="pr-edit-form" method="post" action="/private-rooms/{{ room.id }}"{% if not error %} hidden{% endif %}>
@@ -34,6 +37,28 @@
     </div>
     <div><button type="submit" class="pr-save">保存</button></div>
   </form>
+  {# Issue #513: 部屋を分ける・つなげる。誤操作を防ぐため、ボタンを押したときだけ出す #}
+  <div class="pr-manage" id="pr-manage" hidden>
+    {% if in_progress %}<p class="pr-message pr-message-error">試合の処理中は部屋を分ける・つなげる操作ができません。試合が終わってから操作してください。</p>{% endif %}
+    <p class="pr-note">分ける: 下の試合の一覧で「ここから分ける」を押すと、その試合以降が新しい部屋になります。つなげる: 一覧で時刻が隣り合う部屋とだけつなげられます。</p>
+    <div class="pr-merge-buttons">
+      {% for neighbor, label, earlier_label in [(previous_room, "前の部屋とつなげる", "前の部屋"), (next_room, "次の部屋とつなげる", "この部屋")] %}
+      {% if neighbor %}
+      <form method="post" action="/private-rooms/{{ room.id }}/merge" class="pr-merge-form" data-confirm="{{ label }}: この部屋({{ room.total }}試合)と「{{ neighbor.title or '（未設定）' }}」({{ neighbor.started_at }} 開始、{{ neighbor.total }}試合)を1つの部屋にします。
+2つの部屋の間隔: 先の部屋の最後の試合から{{ neighbor.gap_text }}
+タイトル・主催者・開始時刻は{{ earlier_label }}の値が残ります(空欄の項目だけもう一方の値で埋まります)。{% if neighbor.lost_text %}
+消える値: {{ neighbor.lost_text }}{% endif %}">
+        <input type="hidden" name="target_room_id" value="{{ neighbor.id }}">
+        <button type="submit" class="pr-manage-button"{% if in_progress %} disabled{% endif %}>{{ label }}</button>
+        <span class="pr-merge-target">{{ neighbor.title or "（未設定）" }} / {{ neighbor.started_at }} 開始 / {{ neighbor.total }}試合 / 間隔 {{ neighbor.gap_text }}</span>
+      </form>
+      {% else %}
+      <div class="pr-merge-form"><button type="button" class="pr-manage-button" disabled>{{ label }}</button><span class="pr-merge-target pr-muted">つなげられる部屋がありません</span></div>
+      {% endif %}
+      {% endfor %}
+    </div>
+  </div>
+  <form id="pr-split-form" method="post" action="/private-rooms/{{ room.id }}/split"></form>
 </div>
 
 <div class="pr-summary pr-detail-summary">
@@ -99,7 +124,7 @@
   <div class="pr-table">
     <div class="pr-table-inner pr-table-narrow">
       <div class="pr-row pr-match-row pr-head">
-        <span>#</span><span>記録時刻</span><span>結果</span><span>スコア</span><span>ゴール数</span>
+        <span>#</span><span>記録時刻</span><span>結果</span><span>スコア</span><span>ゴール数</span><span class="pr-manage-only"></span>
       </div>
       {% for match in matches %}
       <div class="pr-row pr-match-row pr-num-font">
@@ -108,6 +133,7 @@
         <span class="pr-result pr-result-{{ match.result }}">{{ match.result_label }}</span>
         <span>{% if match.score %}{{ match.score }}{% else %}<span class="pr-muted">－</span>{% endif %}</span>
         <span class="pr-goal-cell">{{ match.goal_count }}{% if match.interrupted %}<span class="pr-tag-interrupted">中断</span>{% endif %}</span>
+        <span class="pr-manage-only">{% if not loop.first %}<button type="submit" form="pr-split-form" name="match_id" value="{{ match.id }}" class="pr-split-button" data-confirm="1〜{{ match.no - 1 }}試合目と{{ match.no }}〜{{ matches|length }}試合目に分けます。{{ match.no }}試合目以降が新しい部屋になり、新しい部屋のタイトル・主催者・開始時刻は空欄で始まります。"{% if in_progress %} disabled{% endif %}>ここから分ける</button>{% endif %}</span>
       </div>
       {% endfor %}
     </div>
@@ -115,6 +141,32 @@
 </section>
 </div>
 <script>
+(function () {
+  // Issue #513: 部屋を分ける・つなげる操作の表示切り替えと確認ダイアログ
+  var page = document.querySelector(".pr-page");
+  var manageToggle = document.getElementById("pr-manage-toggle");
+  var manage = document.getElementById("pr-manage");
+  manageToggle.addEventListener("click", function () {
+    var opening = manage.hidden;
+    manage.hidden = !opening;
+    page.classList.toggle("pr-manage-open", opening);
+    manageToggle.textContent = opening ? "分ける・つなげるを閉じる" : "部屋を分ける・つなげる";
+    manageToggle.setAttribute("aria-expanded", opening ? "true" : "false");
+  });
+  document.querySelectorAll(".pr-merge-form[data-confirm]").forEach(function (form) {
+    form.addEventListener("submit", function (event) {
+      if (!window.confirm(form.dataset.confirm)) {
+        event.preventDefault();
+      }
+    });
+  });
+  document.getElementById("pr-split-form").addEventListener("submit", function (event) {
+    var submitter = event.submitter;
+    if (!submitter || !window.confirm(submitter.dataset.confirm)) {
+      event.preventDefault();
+    }
+  });
+})();
 (function () {
   var toggle = document.getElementById("pr-edit-toggle");
   var form = document.getElementById("pr-edit-form");
