@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>専用部屋一覧</title>
+<link rel="stylesheet" href="/static/private_rooms.css?v={{ private_rooms_css_version }}">
+</head>
+<body>
+{# Issue #509: 専用部屋(Issue #506)の一覧。ブラウザで見るだけのページで、ここでは何も編集しない
+   (タイトル・主催者名・開始時刻は部屋のページで入力する) #}
+<div class="pr-page">
+<h1>専用部屋一覧</h1>
+{% if rooms %}
+<div class="pr-summary">
+  <span>部屋 <b>{{ rooms|length }}</b></span>
+  <span>試合 <b>{{ totals.total }}</b></span>
+  <span>勝-分-負 <b>{{ totals.wdl }}</b></span>
+  <span>勝率 <b>{{ totals.win_rate }}</b></span>
+</div>
+<div class="pr-table">
+  <div class="pr-table-inner">
+    <div class="pr-row pr-room-row pr-head">
+      <span>開始</span><span>タイトル</span><span>主催者</span>
+      <span class="pr-num">試合数</span><span class="pr-num">勝-分-負</span><span class="pr-num">勝率</span>
+    </div>
+    {% for room in rooms %}
+    <a class="pr-row pr-room-row pr-link" href="/private-rooms/{{ room.id }}">
+      <span class="pr-num-font">{{ room.started_at }}</span>
+      {% if room.title %}<span class="pr-title">{{ room.title }}</span>{% else %}<span class="pr-muted">（未設定）</span>{% endif %}
+      <span class="pr-host">{{ room.host_name or "" }}</span>
+      <span class="pr-num">{{ room.total }}</span>
+      <span class="pr-num">{{ room.wdl }}</span>
+      <span class="pr-num pr-rate">{{ room.win_rate }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+<p class="pr-note">行をクリックすると、その部屋のページを開きます。開始は、入力した時刻が無ければ最初の試合の記録時刻です。</p>
+{% else %}
+<p class="pr-note">専用部屋の記録はまだありません。</p>
+{% endif %}
+</div>
+</body>
+</html>

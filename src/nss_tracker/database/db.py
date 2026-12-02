@@ -1324,6 +1324,43 @@ def update_match_fields(
         refresh_rank_after_estimate(conn, match_id)
 
 
+_PRIVATE_ROOM_SUMMARY_SELECT = """
+    SELECT r.id, r.session_id, r.title, r.host_name, r.started_at,
+           MIN(m.detected_at) AS first_detected_at,
+           COUNT(m.id) AS total,
+           SUM(m.result = 'win') AS win,
+           SUM(m.result = 'draw') AS draw,
+           SUM(m.result = 'lose') AS lose
+    FROM private_rooms r
+    JOIN matches m ON m.private_room_id = r.id AND m.excluded = 0
+"""
+
+
+def fetch_private_rooms(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """専用部屋の一覧を、部屋ごとの成績つきで新しい順に返す(Issue #509)。
+
+    記録対象外(excluded)の試合は数えない。記録対象の試合が1件も無い部屋は返さない
+    (試合が0件になった部屋は削除せず一覧に出さないだけにする、Issue #506)。
+    並び順は開始時刻(入力値、無ければ最初の試合の記録時刻)の新しい順。
+    """
+    return conn.execute(
+        _PRIVATE_ROOM_SUMMARY_SELECT
+        + "GROUP BY r.id ORDER BY COALESCE(r.started_at, MIN(m.detected_at)) DESC, r.id DESC"
+    ).fetchall()
+
+
+def fetch_private_room(conn: sqlite3.Connection, room_id: int) -> Optional[sqlite3.Row]:
+    """専用部屋1件を成績つきで返す(Issue #509)。記録対象の試合が無ければNone。"""
+    return conn.execute(_PRIVATE_ROOM_SUMMARY_SELECT + "WHERE r.id = ? GROUP BY r.id", (room_id,)).fetchone()
+
+
+def fetch_private_room_matches(conn: sqlite3.Connection, room_id: int) -> list[sqlite3.Row]:
+    """専用部屋の記録対象の試合を古い順に返す(Issue #509)。"""
+    return conn.execute(
+        "SELECT * FROM matches WHERE private_room_id = ? AND excluded = 0 ORDER BY id", (room_id,)
+    ).fetchall()
+
+
 def delete_match(conn: sqlite3.Connection, match_id: int) -> None:
     """試合レコードを関連テーブルごと削除する(Issue #442)。
 
