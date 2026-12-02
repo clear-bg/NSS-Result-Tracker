@@ -1478,6 +1478,38 @@ def _overlay_widget_links(app: FastAPI) -> list[dict]:
     return links
 
 
+# Issue #505: /adminの左カラムに並べる、ブラウザで使うページ(配信ウィジェット以外)のグループ。
+# 上から順に、よく開くものを並べる。配信ウィジェット(/overlay/xxx)は_overlay_widget_links()が
+# 登録ルートから自動で集め、既定で折りたたむ別グループにする(あまり開かないため)
+_ADMIN_PAGE_LINK_GROUPS = (
+    (
+        "記録の入力・修正",
+        (
+            ("/rank-entry", "ランク手動入力"),
+            ("/health-check", "ランク記録の健全性チェック"),
+            ("/match-entry", "記録漏れ試合の追加"),
+        ),
+    ),
+    ("記録を見る", (("/private-rooms", "専用部屋一覧"),)),
+)
+
+
+def _admin_page_link_groups(app: FastAPI) -> list[dict]:
+    """/adminの左カラムのページリンクのグループ(Issue #505)。
+
+    リンク先が実際に登録されたルートかを確かめ、無ければRuntimeErrorで即座に失敗させる
+    (ページのパスを変えたときに、/adminのリンクが切れたままになるのを防ぐため)。
+    """
+    registered = {getattr(route, "path", None) for route in app.routes}
+    groups = []
+    for title, links in _ADMIN_PAGE_LINK_GROUPS:
+        for path, _ in links:
+            if path not in registered:
+                raise RuntimeError(f"/adminのリンク先{path}が登録されたルートにありません")
+        groups.append({"title": title, "links": [{"path": path, "label": label} for path, label in links]})
+    return groups
+
+
 # Issue #259: /adminのリンク一覧など、通常のブラウザ(背景白)でoverlayページを開いた際に
 # 白文字(static/overlay.cssのcolor: #fff)が読めなくなる問題の暫定策。クエリパラメータの
 # 値そのものは受け取らず、有無だけを見て固定色に切り替える(任意の文字列をそのまま
@@ -2433,6 +2465,7 @@ def create_app(db_path: Path) -> FastAPI:
             "error_room_type": error_room_type,
             "error_obs_scene_switching": error_obs_scene_switching,
             "overlay_links": app.state.overlay_links,
+            "page_link_groups": app.state.page_link_groups,
             "admin_css_version": _static_asset_version("admin.css"),
         }
         return _TEMPLATES.TemplateResponse(request, "admin.html", context)
@@ -3215,5 +3248,6 @@ def create_app(db_path: Path) -> FastAPI:
     # (リクエストのたびに再計算する必要は無く、ラベル追記漏れがあれば
     # アプリ起動時=create_app()呼び出し時点でRuntimeErrorにより気づける)
     app.state.overlay_links = _overlay_widget_links(app)
+    app.state.page_link_groups = _admin_page_link_groups(app)
 
     return app

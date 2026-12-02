@@ -9,16 +9,29 @@
 <h1>配信ダッシュボード</h1>
 <div class="admin-layout">
   <div class="admin-col-widgets">
-    <h2>配信ウィジェット一覧</h2>
-    <ul class="admin-overlay-links">
-      {% for link in overlay_links %}
-      <li><a href="{{ link.path }}?debug_bg=1" target="_blank" rel="noopener">{{ link.label }}</a></li>
+    {# Issue #505: 性質ごとにグループの枠で分け、よく開くものを上に置く。
+       配信ウィジェットはあまり開かないため既定で折りたたむ(開閉状態は下のスクリプトで記憶する) #}
+    <h2>ページ一覧</h2>
+    <div class="admin-link-groups">
+      {% for group in page_link_groups %}
+      <div class="admin-link-group">
+        <div class="admin-link-group-title">{{ group.title }}</div>
+        <ul class="admin-overlay-links">
+          {% for link in group.links %}
+          <li><a href="{{ link.path }}" target="_blank" rel="noopener">{{ link.label }}</a></li>
+          {% endfor %}
+        </ul>
+      </div>
       {% endfor %}
-      <li><a href="/rank-entry" target="_blank" rel="noopener">ランク手動入力</a></li>
-      <li><a href="/health-check" target="_blank" rel="noopener">ランク記録の健全性チェック</a></li>
-      <li><a href="/match-entry" target="_blank" rel="noopener">記録漏れ試合の追加</a></li>
-      <li><a href="/private-rooms" target="_blank" rel="noopener">専用部屋一覧</a></li>
-    </ul>
+      <details class="admin-link-group" id="admin-widget-links">
+        <summary class="admin-link-group-title">配信ウィジェット({{ overlay_links|length }})</summary>
+        <ul class="admin-overlay-links">
+          {% for link in overlay_links %}
+          <li><a href="{{ link.path }}?debug_bg=1" target="_blank" rel="noopener">{{ link.label }}</a></li>
+          {% endfor %}
+        </ul>
+      </details>
+    </div>
     {# Issue #485: 誤操作を避けるため、設定フォームとは別のカラム・別のフォームに置く。
        押すとまず警告画面(GET /admin/shutdown)を挟み、そこで同意した場合だけ終了する #}
     <div class="admin-system">
@@ -237,6 +250,28 @@
   window.setInterval(poll, POLL_INTERVAL_MS);
 })();
 
+// Issue #505: 配信ウィジェットのリンクの開閉状態を記憶する(「その他の設定」と同じ理由・同じ方式)
+(function () {
+  var STORAGE_KEY = "nss-admin-widget-links-open";
+  var details = document.getElementById("admin-widget-links");
+  if (!details) {
+    return;
+  }
+  try {
+    if (window.localStorage.getItem(STORAGE_KEY) === "true") {
+      details.open = true;
+    }
+  } catch (e) {
+    // localStorageが読めない場合は既定(閉じたまま)でよい
+  }
+  details.addEventListener("toggle", function () {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, String(details.open));
+    } catch (e) {
+      // 保存できなくても開閉自体は動くため、何もしない
+    }
+  });
+})();
 // Issue #444: 「その他の設定」の開閉状態を、更新ボタン送信後のリダイレクト(PRG)を
 // またいで維持する。記憶しないと、折りたたみ内の項目を直して送信するたびに閉じてしまう。
 (function () {
