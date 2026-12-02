@@ -71,7 +71,7 @@ from nss_tracker.detection.rank_ocr import (
     _get_reader,
 )
 from nss_tracker.detection.vs_rank import _get_reader as _get_vs_rank_reader
-from nss_tracker import detection_pause, match_activity, match_transition, shutdown_request, startup_gate
+from nss_tracker import detection_pause, match_activity, match_transition, private_room, shutdown_request, startup_gate
 from nss_tracker.obs_control import ObsSceneController
 from nss_tracker.rank_entry_clips import (
     DEFAULT_CLIPS_DIR,
@@ -593,6 +593,18 @@ def run(
                 # Issue #430: 録画中のクリップがこの試合のものである場合だけ紐付ける
                 if clip_recorder.is_recording and clip_match_no == result.session_match_no:
                     pending_clip_match_id = match_id
+
+            # Issue #506: ランクを賭けた試合(VS画面で自分のランクバッジを読めた試合)は
+            # 野良でしか成立しないため、確実に一度専用部屋を出ている。次の専用部屋の試合を
+            # 新しい部屋にし、設定が専用部屋のままなら野良へ切り替える(private_room.py参照)。
+            # 「やりなおす」で中断した前の試合は次のVS画面と同じフレームで保存されるため、
+            # 設定を切り替えるのはその保存(上のresult)より後にする
+            if (
+                vs_screen_event is not None
+                and vs_screen_event.mine_ranks
+                and vs_screen_event.mine_ranks[0].tier is not None
+            ):
+                private_room.notify_ranked_match(now_jst())
 
             if clip_recorder.is_recording:
                 # Issue #307: 暗転を検知した時点、または上限時間(MAX_DURATION_SECONDS)に
