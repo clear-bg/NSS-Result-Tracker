@@ -10,12 +10,13 @@
    縦1列の案をユーザーと選んだ #}
 <div class="pr-page pr-detail">
 <div class="pr-detail-head">
-  <a class="pr-back" href="/private-rooms">← 専用部屋一覧</a>
+  {% if tournament_link %}<a class="pr-back" href="/tournaments/{{ tournament_link.id }}">← {{ tournament_link.name }}</a>{% else %}<a class="pr-back" href="/private-rooms">← 専用部屋一覧</a>{% endif %}
   <div class="pr-detail-title">
     <h1>{{ room.title or "（未設定）" }}</h1>
     <button type="button" class="pr-edit-toggle" id="pr-edit-toggle" aria-expanded="{{ 'true' if error else 'false' }}" aria-controls="pr-edit-form">{{ "編集を閉じる" if error else "編集" }}</button>
     <button type="button" class="pr-edit-toggle" id="pr-manage-toggle" aria-expanded="false" aria-controls="pr-manage">部屋を分ける・つなげる</button>
   </div>
+  {% if tournament_link %}<div><span class="pr-tournament-badge">大会 {{ tournament_link.label }}</span></div>{% endif %}
   <div class="pr-detail-meta">{{ room.started_at }} 開始{% if room.host_name %}・主催 {{ room.host_name }}{% endif %}</div>
   {% if status == "saved" %}<p class="pr-message">保存しました。</p>{% endif %}
   {% if status == "split" %}<p class="pr-message">部屋を分けました。{% if new_room_id %}<a href="/private-rooms/{{ new_room_id }}">新しい部屋を開く</a>{% endif %}</p>{% endif %}
@@ -34,6 +35,27 @@
     <div class="pr-field">
       <label for="pr-started">開始時刻(空欄なら最初の試合の記録時刻: {{ auto_started_at }})</label>
       <input id="pr-started" name="started_at" type="datetime-local" value="{{ edit_started_at }}">
+    </div>
+    {# Issue #518: 大会の練習・本番に紐付ける。大会の部屋は/private-roomsに出ず、大会ページに出る #}
+    <div class="pr-field">
+      <label for="pr-tournament">大会(「なし」なら普通の専用部屋)</label>
+      <select id="pr-tournament" name="tournament_id">
+        <option value="">なし</option>
+        {% for choice in tournament_choices %}<option value="{{ choice.id }}"{% if edit_tournament_id == choice.id %} selected{% endif %}>{{ choice.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="pr-tournament-fields" id="pr-tournament-fields"{% if not edit_tournament_id %} hidden{% endif %}>
+      <div class="pr-field">
+        <span class="pr-field-label">区分</span>
+        <span class="pr-radio-group">
+          <label><input type="radio" name="tournament_kind" value="practice"{% if edit_tournament_kind == "practice" %} checked{% endif %}> 練習</label>
+          <label><input type="radio" name="tournament_kind" value="main"{% if edit_tournament_kind == "main" %} checked{% endif %}> 本番</label>
+        </span>
+      </div>
+      <div class="pr-field" id="pr-stage-field"{% if edit_tournament_kind != "main" %} hidden{% endif %}>
+        <label for="pr-stage">段階名(本番のみ、任意。例: 予選リーグ)</label>
+        <input id="pr-stage" name="stage_name" type="text" value="{{ edit_stage_name }}">
+      </div>
     </div>
     <div><button type="submit" class="pr-save">保存</button></div>
   </form>
@@ -165,6 +187,21 @@
     if (!submitter || !window.confirm(submitter.dataset.confirm)) {
       event.preventDefault();
     }
+  });
+})();
+(function () {
+  // Issue #518: 大会を選んだときだけ区分を、本番のときだけ段階名を出す
+  var tournament = document.getElementById("pr-tournament");
+  var fields = document.getElementById("pr-tournament-fields");
+  var stage = document.getElementById("pr-stage-field");
+  function update() {
+    fields.hidden = !tournament.value;
+    var kind = document.querySelector('input[name="tournament_kind"]:checked');
+    stage.hidden = !kind || kind.value !== "main";
+  }
+  tournament.addEventListener("change", update);
+  document.querySelectorAll('input[name="tournament_kind"]').forEach(function (radio) {
+    radio.addEventListener("change", update);
   });
 })();
 (function () {

@@ -1,0 +1,360 @@
+/* Issue #518: 大会一覧(/tournaments)・大会ページ(/tournaments/{id})のスタイル。
+   基本はprivate_rooms.css(専用部屋のページ)を使い、大会に固有の部分だけをここに置く */
+.tn-head,
+.tn-section-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.tn-section-head h2 {
+    margin: 0;
+}
+
+.tn-primary-toggle,
+.tn-add-toggle {
+    font-size: 12px;
+    padding: 4px 12px;
+    border: 1px solid #1a73e8;
+    border-radius: 4px;
+    background: #1a73e8;
+    color: #fff;
+    cursor: pointer;
+}
+
+.tn-add-toggle {
+    background: #fff;
+    color: #1a73e8;
+}
+
+.tn-form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px;
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+    background: #fafbfc;
+}
+
+.tn-form[hidden],
+.tn-entry-edit[hidden] {
+    display: none;
+}
+
+.tn-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    align-items: end;
+}
+
+.tn-form select,
+.tn-form textarea,
+.tn-inline-form input[type="text"] {
+    font-size: 14px;
+    padding: 6px 8px;
+    border: 1px solid #c4c7cc;
+    border-radius: 4px;
+    max-width: 100%;
+    box-sizing: border-box;
+    font-family: inherit;
+}
+
+.tn-label {
+    font-size: 13px;
+    color: #444;
+}
+
+.tn-days {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.tn-day {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.tn-add-day,
+.tn-link-button {
+    align-self: flex-start;
+    font-size: 12px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: #1a73e8;
+    cursor: pointer;
+}
+
+.tn-danger {
+    color: #c0392b;
+}
+
+.tn-form-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.tn-danger-button {
+    margin-left: auto;
+    font-size: 12px;
+    padding: 6px 12px;
+    border: 1px solid #c0392b;
+    border-radius: 4px;
+    background: #fff;
+    color: #c0392b;
+    cursor: pointer;
+}
+
+.tn-danger-button:disabled {
+    border-color: #c4c7cc;
+    color: #999;
+    cursor: not-allowed;
+}
+
+.tn-secondary {
+    font-size: 13px;
+    padding: 6px 12px;
+    border: 1px solid #1a73e8;
+    border-radius: 4px;
+    background: #fff;
+    color: #1a73e8;
+    cursor: pointer;
+}
+
+.tn-inline-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+}
+
+.tn-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 13px;
+}
+
+.tn-warning {
+    color: #b45309;
+    font-weight: 600;
+}
+
+/* 一覧 */
+.tn-list-row {
+    grid-template-columns: minmax(0, 1fr) 240px 170px;
+}
+
+.tn-list-main,
+.tn-list-result {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.tn-list-name {
+    font-weight: 600;
+    color: #1a73e8;
+}
+
+.tn-list-sub {
+    font-size: 12px;
+    color: #777;
+    font-weight: normal;
+}
+
+.tn-list-date {
+    font-variant-numeric: tabular-nums;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.tn-countdown {
+    font-size: 12px;
+    padding: 1px 8px;
+    border-radius: 10px;
+    background: #e8f0fe;
+    color: #1a56c4;
+    font-weight: 600;
+}
+
+/* 大会ページ */
+.tn-memo summary {
+    font-size: 13px;
+    color: #1a73e8;
+    cursor: pointer;
+}
+
+.tn-memo p {
+    white-space: pre-wrap;
+    font-size: 13px;
+    margin: 6px 0 0;
+}
+
+.tn-totals {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.tn-total {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 14px;
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+}
+
+.tn-total-label {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.tn-entries {
+    min-width: 820px;
+}
+
+.tn-entry-row {
+    grid-template-columns: 170px repeat(var(--tn-member-columns), minmax(0, 1fr)) 64px;
+    align-items: start;
+}
+
+.tn-entry {
+    border-bottom: 1px solid #eef0f2;
+}
+
+.tn-entry:last-child {
+    border-bottom: none;
+}
+
+.tn-entry .pr-row {
+    border-bottom: none;
+}
+
+.tn-entry-mine {
+    background: #f3f8ff;
+}
+
+.tn-entry-name,
+.tn-member {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.tn-entry-title,
+.tn-entry-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 12px;
+}
+
+.tn-entry-title {
+    font-size: 14px;
+}
+
+.tn-mine {
+    font-size: 11px;
+    padding: 0 6px;
+    border-radius: 8px;
+    background: #1a73e8;
+    color: #fff;
+}
+
+.tn-member-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tn-member-rank {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 12px;
+    color: #555;
+    font-variant-numeric: tabular-nums;
+}
+
+.tn-foot {
+    color: #7c4dff;
+    flex: none;
+}
+
+.tn-override {
+    font-size: 10px;
+    padding: 0 4px;
+    border: 1px dashed #b45309;
+    border-radius: 3px;
+    color: #b45309;
+}
+
+.tn-entry-total {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+}
+
+.tn-entry-edit {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 0 14px 14px;
+}
+
+.tn-member-table {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+    background: #fff;
+}
+
+.tn-member-edit-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 70px 90px 190px 40px;
+    gap: 10px;
+    align-items: center;
+    padding: 6px 10px;
+    font-size: 13px;
+    border-bottom: 1px solid #eef0f2;
+}
+
+.tn-member-edit-row:last-child {
+    border-bottom: none;
+}
+
+.tn-member-edit-head {
+    font-size: 12px;
+    color: #666;
+    background: #f6f7f9;
+}
+
+.tn-member-styled {
+    background: #fff8eb;
+}
+
+.tn-legend {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.tn-main-room-row {
+    grid-template-columns: 170px 110px minmax(0, 1fr) 64px 84px 56px;
+}
+
+.tn-room-row {
+    grid-template-columns: 170px minmax(0, 1fr) 64px 84px 56px;
+}

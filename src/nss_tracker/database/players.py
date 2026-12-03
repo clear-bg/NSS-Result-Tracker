@@ -225,11 +225,23 @@ def delete_player(conn: sqlite3.Connection, player_id: int) -> None:
     """プレイヤーをエイリアスごと削除する。
 
     外部キー制約は有効化していないため、エイリアスも明示的に消す。
-    大会のエントリー(#518)から参照されるようになったら、参照中は削除できないようにする。
+    大会のエントリーに入っている間は削除できない(PlayerInputError、Issue #518)。
     """
     current = fetch_player(conn, player_id)
     if current is None:
         raise ValueError(f"players.id={player_id} が見つかりません")
+    tournament_names = [
+        row["name"]
+        for row in conn.execute(
+            "SELECT DISTINCT t.name FROM tournament_entry_members m JOIN tournaments t ON t.id = m.tournament_id "
+            "WHERE m.player_id = ? ORDER BY t.id",
+            (player_id,),
+        )
+    ]
+    if tournament_names:
+        raise PlayerInputError(
+            f"「{current.name}」は大会のエントリーに入っているため削除できません: {'、'.join(tournament_names)}"
+        )
     conn.execute("DELETE FROM player_aliases WHERE player_id = ?", (player_id,))
     conn.execute("DELETE FROM players WHERE id = ?", (player_id,))
     conn.commit()

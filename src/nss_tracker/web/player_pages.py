@@ -262,12 +262,25 @@ def register_routes(
         return RedirectResponse(_players_url(column, descending, open=player_id, status="saved"), status_code=303)
 
     @app.post("/players/{player_id}/delete")
-    def player_delete(player_id: int, sort: str = Form(""), dir: str = Form("")):
-        """プレイヤーをエイリアスごと削除する(ページ側で確認ダイアログを挟む)。"""
+    def player_delete(request: Request, player_id: int, sort: str = Form(""), dir: str = Form("")):
+        """プレイヤーをエイリアスごと削除する(ページ側で確認ダイアログを挟む)。
+
+        大会のエントリーに入っている人は削除できない(Issue #518)。
+        """
         column, descending = _normalize_sort(sort, dir)
         conn = connect(db_path)
         try:
             player_db.delete_player(conn, player_id)
+        except PlayerInputError as error:
+            _logger.warning("プレイヤーを削除できませんでした(players.id=%d): %s", player_id, error)
+            return render(
+                request,
+                sort=column,
+                direction="desc" if descending else "asc",
+                open_id=player_id,
+                error=str(error),
+                status_code=400,
+            )
         except ValueError:
             raise HTTPException(status_code=404, detail="プレイヤーが見つかりません")
         finally:

@@ -89,6 +89,7 @@ from nss_tracker.config import (
 )
 from nss_tracker import manual_match, private_room, rank_estimate
 from nss_tracker.database import players as player_db
+from nss_tracker.database import tournaments as tournament_db
 from nss_tracker.detection.vs_rank import SlotRank
 from nss_tracker.state.match_state import MatchResult
 from nss_tracker.timeutil import JST, now_jst
@@ -217,6 +218,10 @@ CREATE TABLE IF NOT EXISTS private_rooms (
     host_name TEXT,                 -- 主催者名。NULL可
     started_at TEXT,                -- 人間が入力した開始時刻(ISO8601, JST)。NULLの間は
                                      -- 部屋の最初の試合のdetected_atを開始時刻として表示する
+    tournament_id INTEGER REFERENCES tournaments(id), -- Issue #518: 大会の部屋ならその大会。NULLなら普通の専用部屋
+    tournament_kind TEXT CHECK (tournament_kind IS NULL OR tournament_kind IN ('practice', 'main')),
+                                     -- 大会の部屋の区分(練習/本番)。tournament_idと両方NULLか両方非NULL
+    stage_name TEXT,                -- 本番の段階名(予選リーグ等、任意)
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -598,6 +603,24 @@ def _migrate_matches_add_private_room_id(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _migrate_private_rooms_add_tournament(conn: sqlite3.Connection) -> None:
+    """Issue #518: private_roomsに大会との紐付け(tournament_id・tournament_kind・stage_name)を足す。
+
+    既存の部屋はすべて普通の専用部屋(NULL)のまま。
+    """
+    columns = {c["name"] for c in conn.execute("PRAGMA table_info(private_rooms)").fetchall()}
+    if "tournament_id" in columns:
+        return
+    logger.info("private_roomsテーブルに大会との紐付けの列を追加しています")
+    conn.execute("ALTER TABLE private_rooms ADD COLUMN tournament_id INTEGER REFERENCES tournaments(id)")
+    conn.execute(
+        "ALTER TABLE private_rooms ADD COLUMN tournament_kind TEXT "
+        "CHECK (tournament_kind IS NULL OR tournament_kind IN ('practice', 'main'))"
+    )
+    conn.execute("ALTER TABLE private_rooms ADD COLUMN stage_name TEXT")
+    conn.commit()
+
+
 def _team_rank_diffs(conn: sqlite3.Connection) -> dict[int, Optional[int]]:
     """vs_slot_ranksから試合ごとの合計ランク差(rank_estimate.team_rank_diff)を求める。"""
     slots: dict[int, dict[str, list]] = {}
@@ -721,6 +744,9 @@ def connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     _migrate_matches_add_private_room_id(conn)
     # Issue #517: プレイヤーDB(専用部屋・大会の名簿)は別モジュールが自分のテーブルを持つ
     player_db.ensure_schema(conn)
+    # Issue #518: 大会(エントリー等)も別モジュールが自分のテーブルを持つ
+    tournament_db.ensure_schema(conn)
+    _migrate_private_rooms_add_tournament(conn)
     logger.info("DBに接続しました: %s", Path(db_path).resolve())
     return conn
 
@@ -1087,11 +1113,19 @@ def save_match_result(conn: sqlite3.Connection, match: MatchResult, session_id: 
 PRIVATE_ROOM_JOIN_MAX_GAP_MINUTES = 60
 
 
-def _create_private_room(conn: sqlite3.Connection, session_id: Optional[int]) -> int:
+def _create_private_room(
+    conn: sqlite3.Connection,
+    session_id: Optional[int],
+    *,
+    tournament_id: Optional[int] = None,
+    tournament_kind: Optional[str] = None,
+    stage_name: Optional[str] = None,
+) -> int:
     now = now_jst().isoformat()
     cursor = conn.execute(
-        "INSERT INTO private_rooms (session_id, created_at, updated_at) VALUES (?, ?, ?)",
-        (session_id, now, now),
+        "INSERT INTO private_rooms (session_id, tournament_id, tournament_kind, stage_name, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (session_id, tournament_id, tournament_kind, stage_name, now, now),
     )
     return cursor.lastrowid
 
@@ -1329,6 +1363,7 @@ def update_match_fields(
 
 _PRIVATE_ROOM_SUMMARY_SELECT = """
     SELECT r.id, r.session_id, r.title, r.host_name, r.started_at,
+           r.tournament_id, r.tournament_kind, r.stage_name,
            MIN(m.detected_at) AS first_detected_at,
            MAX(m.detected_at) AS last_detected_at,
            COUNT(m.id) AS total,
@@ -1340,16 +1375,30 @@ _PRIVATE_ROOM_SUMMARY_SELECT = """
 """
 
 
-def fetch_private_rooms(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+def fetch_private_rooms(
+    conn: sqlite3.Connection, tournament_id: Optional[int] = None, tournament_kind: Optional[str] = None
+) -> list[sqlite3.Row]:
     """専用部屋の一覧を、部屋ごとの成績つきで新しい順に返す(Issue #509)。
 
     記録対象外(excluded)の試合は数えない。記録対象の試合が1件も無い部屋は返さない
     (試合が0件になった部屋は削除せず一覧に出さないだけにする、Issue #506)。
     並び順は開始時刻(入力値、無ければ最初の試合の記録時刻)の新しい順。
+
+    Issue #518: 引数を省略すると、大会に紐付いていない普通の専用部屋だけを返す
+    (大会の練習・本番の部屋は/private-roomsに出さず、大会ページに出すため)。
+    tournament_idを渡すとその大会の部屋を返し、tournament_kindで練習/本番に絞れる。
     """
+    if tournament_id is None:
+        where, params = "WHERE r.tournament_id IS NULL ", ()
+    elif tournament_kind is None:
+        where, params = "WHERE r.tournament_id = ? ", (tournament_id,)
+    else:
+        where, params = "WHERE r.tournament_id = ? AND r.tournament_kind = ? ", (tournament_id, tournament_kind)
     return conn.execute(
         _PRIVATE_ROOM_SUMMARY_SELECT
-        + "GROUP BY r.id ORDER BY COALESCE(r.started_at, MIN(m.detected_at)) DESC, r.id DESC"
+        + where
+        + "GROUP BY r.id ORDER BY COALESCE(r.started_at, MIN(m.detected_at)) DESC, r.id DESC",
+        params,
     ).fetchall()
 
 
@@ -1371,8 +1420,14 @@ def fetch_adjacent_private_rooms(
     """一覧(fetch_private_rooms)で時刻が隣り合う部屋を(前の部屋, 次の部屋)で返す(Issue #513)。
 
     「前」は開始時刻が古い側。一覧に出ない部屋の場合は(None, None)。
+    Issue #518: 隣り合う部屋は同じまとまり(普通の専用部屋どうし、または同じ大会の同じ
+    区分(練習/本番)どうし)の中で探す。違うまとまりの部屋とつなげたいときは、先に部屋の
+    大会の紐付けを揃える。
     """
-    rooms = fetch_private_rooms(conn)  # 新しい順
+    room = conn.execute("SELECT tournament_id, tournament_kind FROM private_rooms WHERE id = ?", (room_id,)).fetchone()
+    if room is None:
+        return None, None
+    rooms = fetch_private_rooms(conn, room["tournament_id"], room["tournament_kind"])  # 新しい順
     for index, row in enumerate(rooms):
         if row["id"] == room_id:
             previous_room = rooms[index + 1] if index + 1 < len(rooms) else None
@@ -1394,8 +1449,16 @@ def split_private_room(conn: sqlite3.Connection, room_id: int, from_match_id: in
     if visible_ids.index(from_match_id) == 0:
         raise ValueError("部屋の1試合目からは分けられません")
     session_id = conn.execute("SELECT session_id FROM matches WHERE id = ?", (from_match_id,)).fetchone()[0]
+    room = conn.execute("SELECT * FROM private_rooms WHERE id = ?", (room_id,)).fetchone()
     with conn:
-        new_room_id = _create_private_room(conn, session_id)
+        # Issue #518: 大会の部屋を分けたら、新しい部屋も同じ大会・区分・段階名のまま
+        new_room_id = _create_private_room(
+            conn,
+            session_id,
+            tournament_id=room["tournament_id"],
+            tournament_kind=room["tournament_kind"],
+            stage_name=room["stage_name"],
+        )
         moved = conn.execute(
             "UPDATE matches SET private_room_id = ? WHERE private_room_id = ? AND id >= ?",
             (new_room_id, room_id, from_match_id),
@@ -1489,6 +1552,49 @@ def update_private_room(
         row["started_at"],
         started_at_text,
     )
+
+
+def set_private_room_tournament(
+    conn: sqlite3.Connection,
+    room_id: int,
+    *,
+    tournament_id: Optional[int],
+    tournament_kind: Optional[str],
+    stage_name: Optional[str],
+) -> None:
+    """専用部屋を大会の練習・本番に紐付ける、または外す(Issue #518)。
+
+    tournament_idがNoneなら普通の専用部屋に戻す(区分・段階名も消す)。段階名は本番の
+    部屋にだけ残す。
+    """
+    row = conn.execute("SELECT * FROM private_rooms WHERE id = ?", (room_id,)).fetchone()
+    if row is None:
+        raise ValueError(f"private_rooms.id={room_id} が見つかりません")
+    if tournament_id is None:
+        tournament_kind = stage_name = None
+    else:
+        if conn.execute("SELECT 1 FROM tournaments WHERE id = ?", (tournament_id,)).fetchone() is None:
+            raise ValueError(f"tournaments.id={tournament_id} が見つかりません")
+        if tournament_kind not in ("practice", "main"):
+            raise ValueError(f"部屋の区分が正しくありません: {tournament_kind}")
+        if tournament_kind != "main":
+            stage_name = None
+    conn.execute(
+        "UPDATE private_rooms SET tournament_id = ?, tournament_kind = ?, stage_name = ?, updated_at = ? WHERE id = ?",
+        (tournament_id, tournament_kind, stage_name, now_jst().isoformat(), room_id),
+    )
+    conn.commit()
+    if (row["tournament_id"], row["tournament_kind"], row["stage_name"]) != (tournament_id, tournament_kind, stage_name):
+        logger.info(
+            "専用部屋(private_rooms.id=%d)の大会の紐付けを変えました: tournament_id=%s->%s 区分=%s->%s 段階名=%s->%s",
+            room_id,
+            row["tournament_id"],
+            tournament_id,
+            row["tournament_kind"],
+            tournament_kind,
+            row["stage_name"],
+            stage_name,
+        )
 
 
 def delete_match(conn: sqlite3.Connection, match_id: int) -> None:

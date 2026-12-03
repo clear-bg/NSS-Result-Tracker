@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>{{ tournament.name }}</title>
+<link rel="stylesheet" href="/static/private_rooms.css?v={{ private_rooms_css_version }}">
+<link rel="stylesheet" href="/static/tournaments.css?v={{ tournaments_css_version }}">
+</head>
+<body>
+{# Issue #518: 大会ページ。見た目はArtifactのモックアップ3案から縦1列の案をユーザーと選んだ #}
+{% macro foot_icon() %}<svg class="tn-foot" width="12" height="13" viewBox="0 0 16 17" role="img" aria-label="レッグバンド"><title>レッグバンド</title><path d="M6.2 16.2c-2.3 0-3.4-1.7-3-4.4.3-2.6.5-5.2 2.2-6.1 1.7-.9 3.4.2 3.4 2.6 0 2.1-.6 3.4-.4 5.1.2 1.7-.3 2.8-2.2 2.8z" fill="currentColor"/><circle cx="10.6" cy="4.6" r="1.2" fill="currentColor"/><circle cx="9.3" cy="2.6" r="1.1" fill="currentColor"/><circle cx="7.4" cy="1.6" r="1" fill="currentColor"/><circle cx="11.6" cy="6.8" r="1" fill="currentColor"/></svg>{% endmacro %}
+{% macro totals_box(label, totals) %}
+<div class="tn-total">
+  <span class="tn-total-label">{{ label }}</span>
+  <span class="pr-summary">
+    <span>部屋 <b>{{ totals.rooms }}</b></span>
+    <span>試合 <b>{{ totals.total }}</b></span>
+    <span>勝-分-負 <b>{{ totals.wdl }}</b></span>
+    <span>勝率 <b>{{ totals.win_rate }}</b></span>
+  </span>
+</div>
+{% endmacro %}
+<div class="pr-page pr-detail">
+<div class="pr-detail-head">
+  <a class="pr-back" href="/tournaments">← 大会一覧</a>
+  <div class="pr-detail-title">
+    <h1>{{ tournament.name }}</h1>
+    <button type="button" class="pr-edit-toggle" id="tn-edit-toggle" aria-expanded="{{ 'true' if form_open else 'false' }}" aria-controls="tn-edit-form">{{ "編集を閉じる" if form_open else "編集" }}</button>
+  </div>
+  <div class="pr-detail-meta">{{ tournament.format_label }}{% if tournament.host_name %} ・ 主催 {{ tournament.host_name }}{% endif %} ・ ID <code>{{ tournament.code }}</code></div>
+  <div class="pr-detail-meta">本番 {% if tournament.days %}{{ tournament.days|join(" ・ ") }}{% else %}<span class="pr-muted">日程未定</span>{% endif %}</div>
+  {% if tournament.memo %}<details class="tn-memo"><summary>メモ(ルールなど)</summary><p>{{ tournament.memo }}</p></details>{% endif %}
+  {% if status_message %}<p class="pr-message">{{ status_message }}</p>{% endif %}
+  {% if error %}<p class="pr-message pr-message-error">{{ error }}</p>{% endif %}
+
+  <form class="tn-form" id="tn-edit-form" method="post" action="/tournaments/{{ tournament.id }}"{% if not form_open %} hidden{% endif %}>
+    <div class="tn-fields">
+      <div class="pr-field"><label for="tn-name">大会名(必須)</label><input id="tn-name" name="name" type="text" value="{{ form.name }}"></div>
+      <div class="pr-field"><label for="tn-code">大会ID(変えられません)</label><input id="tn-code" type="text" value="{{ form.code }}" disabled></div>
+      <div class="pr-field"><label for="tn-format">形式{% if format_locked %}(エントリーがある間は変えられません){% endif %}</label>
+        <select id="tn-format" name="entry_format"{% if format_locked %} disabled{% endif %}>{% for key, entry_format in formats.items() %}<option value="{{ key }}"{% if form.entry_format == key %} selected{% endif %}>{{ entry_format.label }}</option>{% endfor %}</select>
+        {% if format_locked %}<input type="hidden" name="entry_format" value="{{ form.entry_format }}">{% endif %}
+      </div>
+      <div class="pr-field"><label for="tn-host">主催者</label><input id="tn-host" name="host_name" type="text" value="{{ form.host_name }}"></div>
+    </div>
+    <div class="pr-field"><span class="tn-label">本番の日程(未定なら空欄のままでよい)</span>
+      <div class="tn-days" data-days>
+        {% for day in form.days %}<div class="tn-day"><input type="datetime-local" name="day" value="{{ day }}" aria-label="本番の日程"><button type="button" class="tn-link-button tn-danger" data-remove-day>削除</button></div>{% endfor %}
+        <div class="tn-day"><input type="datetime-local" name="day" value="" aria-label="本番の日程"><button type="button" class="tn-link-button tn-danger" data-remove-day>削除</button></div>
+      </div>
+      <button type="button" class="tn-add-day" data-add-day>＋ 日を追加</button>
+    </div>
+    <div class="pr-field"><label for="tn-memo">メモ(ルールなど)</label><textarea id="tn-memo" name="memo" rows="4">{{ form.memo }}</textarea></div>
+    <div class="tn-form-actions">
+      <button type="submit" class="pr-save">保存</button>
+      <button type="submit" form="tn-delete-form" class="tn-danger-button"{% if not can_delete %} disabled title="紐付いた部屋がある間は削除できません"{% endif %}>大会を削除</button>
+    </div>
+    {% if not can_delete %}<p class="pr-note">紐付いた部屋がある間は大会を削除できません。</p>{% endif %}
+  </form>
+  <form id="tn-delete-form" method="post" action="/tournaments/{{ tournament.id }}/delete" data-confirm="大会「{{ tournament.name }}」を日程・エントリーごと削除します。"></form>
+</div>
+
+<div class="tn-totals">
+  {{ totals_box("本番", main_totals) }}
+  {{ totals_box("練習", practice_totals) }}
+</div>
+
+<section class="pr-section">
+  <div class="tn-section-head">
+    <h2>エントリー({{ entries|length }})</h2>
+    <button type="button" class="tn-add-toggle" id="tn-entry-add-toggle" aria-expanded="false" aria-controls="tn-entry-add-form">＋ エントリーを追加</button>
+  </div>
+  {% if mine_missing %}<p class="pr-message pr-message-error">自分のチームが未設定です。自分のエントリーの「編集」で「自分のチーム」に印を付けてください。</p>{% endif %}
+  <form class="tn-form tn-inline-form" id="tn-entry-add-form" method="post" action="/tournaments/{{ tournament.id }}/entries" hidden>
+    <div class="pr-field"><label for="tn-entry-name">チーム名(任意、後からでよい)</label><input id="tn-entry-name" name="name" type="text"></div>
+    <label class="tn-check"><input type="checkbox" name="is_mine"> 自分のチーム</label>
+    <button type="submit" class="pr-save">追加</button>
+  </form>
+  {% if entries %}
+  <div class="pr-table">
+    <div class="pr-table-inner tn-entries" style="--tn-member-columns: {{ tournament.max_members }}">
+      <div class="pr-row tn-entry-row pr-head">
+        <span>チーム</span>
+        {% for _ in range(tournament.max_members) %}<span>{% if loop.first %}メンバー{% elif loop.index > tournament.players_per_match %}控え{% endif %}</span>{% endfor %}
+        <span class="pr-num">合計</span>
+      </div>
+      {% for entry in entries %}
+      <div class="tn-entry{% if entry.is_mine %} tn-entry-mine{% endif %}" id="entry-{{ entry.id }}">
+        <div class="pr-row tn-entry-row">
+          <span class="tn-entry-name">
+            <span class="tn-entry-title">{% if entry.name %}<b>{{ entry.name }}</b>{% else %}<span class="pr-muted">（名前未設定）</span>{% endif %}{% if entry.is_mine %}<span class="tn-mine">自分</span>{% endif %}</span>
+            <span class="tn-entry-tools">{% if entry.count_label %}<span class="tn-warning">{{ entry.count_label }}</span>{% endif %}<button type="button" class="tn-link-button" data-entry-toggle="{{ entry.id }}" aria-expanded="{{ 'true' if open_entry == entry.id else 'false' }}" aria-controls="entry-edit-{{ entry.id }}">編集</button></span>
+          </span>
+          {% for cell in entry.cells %}
+          <span class="tn-member">
+            {% if cell.filled %}
+            <span class="tn-member-name">{{ cell.name }}</span>
+            <span class="tn-member-rank">{% if cell.is_leg %}{{ foot_icon() }}{% endif %}{% if cell.rank %}{{ cell.rank }}{% else %}<span class="pr-muted">—</span>{% endif %}{% if cell.overridden %}<span class="tn-override" title="{{ cell.override_label }}">大会のみ</span>{% endif %}</span>
+            {% elif cell.name %}
+            <span class="tn-warning">{{ cell.name }}</span>
+            {% endif %}
+          </span>
+          {% endfor %}
+          <span class="pr-num tn-entry-total"><b>{{ entry.total_text }}</b>{% if entry.total_unknown %}<span class="tn-list-sub">不明{{ entry.total_unknown }}人</span>{% endif %}</span>
+        </div>
+        <div class="tn-entry-edit" id="entry-edit-{{ entry.id }}"{% if open_entry != entry.id %} hidden{% endif %}>
+          <form class="tn-form" method="post" action="/tournaments/{{ tournament.id }}/entries/{{ entry.id }}">
+            <div class="tn-fields">
+              <div class="pr-field"><label for="tn-entry-name-{{ entry.id }}">チーム名(任意)</label><input id="tn-entry-name-{{ entry.id }}" name="name" type="text" value="{{ entry.name or '' }}"></div>
+              <label class="tn-check"><input type="checkbox" name="is_mine"{% if entry.is_mine %} checked{% endif %}> 自分のチーム</label>
+            </div>
+            {% if entry.members %}
+            <div class="tn-member-table">
+              <div class="tn-member-edit-row tn-member-edit-head"><span>名前</span><span>両手</span><span>レッグバンド</span><span>この大会での出場</span><span>外す</span></div>
+              {% for member in entry.members %}
+              <div class="tn-member-edit-row{% if member.play_style != 'auto' %} tn-member-styled{% endif %}">
+                <b>{{ member.name }}</b>
+                <span>{{ member.both_label }}</span>
+                <span>{{ member.leg_label }}</span>
+                <select name="style_{{ member.id }}" aria-label="{{ member.name }}のこの大会での出場">
+                  <option value="auto"{% if member.play_style == 'auto' %} selected{% endif %}>{{ member.auto_label }}</option>
+                  <option value="both"{% if member.play_style == 'both' %} selected{% endif %}>両手</option>
+                  <option value="leg"{% if member.play_style == 'leg' %} selected{% endif %}>レッグバンド</option>
+                </select>
+                <label class="tn-check"><input type="checkbox" name="remove" value="{{ member.id }}" aria-label="{{ member.name }}をメンバーから外す"></label>
+              </div>
+              {% endfor %}
+            </div>
+            <p class="pr-note">「自動」はプレイヤーDBの最高ランクで判断します(レッグバンドの方が高い、または両手が未登録ならレッグバンド)。この大会だけ違う場合は「両手」「レッグバンド」を選びます。プレイヤーDBは変わりません。</p>
+            {% endif %}
+            <div class="tn-form-actions">
+              <button type="submit" class="pr-save">保存</button>
+              <button type="submit" form="entry-delete-{{ entry.id }}" class="tn-danger-button">エントリーを削除</button>
+            </div>
+          </form>
+          {% if entry.can_add_member %}
+          <form class="tn-inline-form" method="post" action="/tournaments/{{ tournament.id }}/entries/{{ entry.id }}/members">
+            <input type="text" name="player_name" list="tn-player-names" placeholder="プレイヤー名・エイリアスで探す" aria-label="メンバーに加えるプレイヤー">
+            <button type="submit" class="tn-secondary">メンバーに加える</button>
+            <a class="pr-back" href="/players" target="_blank" rel="noopener">プレイヤーを登録</a>
+          </form>
+          {% endif %}
+          <form id="entry-delete-{{ entry.id }}" method="post" action="/tournaments/{{ tournament.id }}/entries/{{ entry.id }}/delete" data-confirm="エントリー「{{ entry.name or '（名前未設定）' }}」をメンバーごと削除します。"></form>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  <p class="pr-note tn-legend">{{ foot_icon() }} = レッグバンドで出場(レッグバンドの最高ランクを表示)。「大会のみ」= この大会だけプレイヤーDBの判断と違う出場スタイル。合計は試合に出る{{ tournament.players_per_match }}人分(5人のときは高い4人)の最高ランクを∞0基準で足した値(S9 = -1、A29 = -11)。</p>
+  {% else %}
+  <p class="pr-note">エントリーはまだありません。</p>
+  {% endif %}
+  <datalist id="tn-player-names">{% for name in available_names %}<option value="{{ name }}">{% endfor %}</datalist>
+</section>
+
+{% for label, rooms, with_stage in [("本番", main_rooms, true), ("練習", practice_rooms, false)] %}
+<section class="pr-section">
+  <h2>{{ label }}</h2>
+  {% if rooms %}
+  <div class="pr-table">
+    <div class="pr-table-inner">
+      <div class="pr-row {{ 'tn-main-room-row' if with_stage else 'tn-room-row' }} pr-head">
+        <span>開始</span>{% if with_stage %}<span>段階</span>{% endif %}<span>タイトル</span>
+        <span class="pr-num">試合数</span><span class="pr-num">勝-分-負</span><span class="pr-num">勝率</span>
+      </div>
+      {% for room in rooms %}
+      <a class="pr-row {{ 'tn-main-room-row' if with_stage else 'tn-room-row' }} pr-link" href="/private-rooms/{{ room.id }}">
+        <span class="pr-num-font">{{ room.started_at }}</span>
+        {% if with_stage %}<span>{{ room.stage_name or "" }}</span>{% endif %}
+        {% if room.title %}<span class="pr-title">{{ room.title }}</span>{% else %}<span class="pr-muted">（未設定）</span>{% endif %}
+        <span class="pr-num">{{ room.total }}</span>
+        <span class="pr-num">{{ room.wdl }}</span>
+        <span class="pr-num pr-rate">{{ room.win_rate }}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% else %}
+  <p class="pr-note">{{ label }}の部屋はまだありません。</p>
+  {% endif %}
+</section>
+{% endfor %}
+<p class="pr-note">部屋を大会に紐付けるには、専用部屋のページの「編集」で大会と練習/本番を選びます。部屋の行を押すと、その部屋のページを開きます。</p>
+</div>
+<script src="/static/tournaments.js?v={{ tournaments_js_version }}"></script>
+<script>
+(function () {
+  var toggle = document.getElementById("tn-edit-toggle");
+  var form = document.getElementById("tn-edit-form");
+  toggle.addEventListener("click", function () {
+    var opening = form.hidden;
+    form.hidden = !opening;
+    toggle.textContent = opening ? "編集を閉じる" : "編集";
+    toggle.setAttribute("aria-expanded", opening ? "true" : "false");
+  });
+  var addToggle = document.getElementById("tn-entry-add-toggle");
+  var addForm = document.getElementById("tn-entry-add-form");
+  addToggle.addEventListener("click", function () {
+    var opening = addForm.hidden;
+    addForm.hidden = !opening;
+    addToggle.setAttribute("aria-expanded", opening ? "true" : "false");
+    if (opening) {
+      document.getElementById("tn-entry-name").focus();
+    }
+  });
+  document.querySelectorAll("[data-entry-toggle]").forEach(function (button) {
+    var panel = document.getElementById("entry-edit-" + button.dataset.entryToggle);
+    button.addEventListener("click", function () {
+      var opening = panel.hidden;
+      panel.hidden = !opening;
+      button.textContent = opening ? "閉じる" : "編集";
+      button.setAttribute("aria-expanded", opening ? "true" : "false");
+    });
+    if (!panel.hidden) {
+      button.textContent = "閉じる";
+      panel.scrollIntoView({ block: "nearest" });
+    }
+  });
+})();
+</script>
+</body>
+</html>
