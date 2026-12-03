@@ -190,6 +190,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
+from nss_tracker.web import player_pages
+
 from nss_tracker import (
     detection_pause,
     manual_match,
@@ -1488,6 +1490,7 @@ _ADMIN_PAGE_LINK_GROUPS = (
             ("/rank-entry", "ランク手動入力"),
             ("/health-check", "ランク記録の健全性チェック"),
             ("/match-entry", "記録漏れ試合の追加"),
+            ("/players", "プレイヤー"),
         ),
     ),
     ("記録を見る", (("/private-rooms", "専用部屋一覧"),)),
@@ -3247,6 +3250,9 @@ def create_app(db_path: Path) -> FastAPI:
     # Issue #257: 全overlayルートの登録が終わった時点で1回だけ組み立てる
     # (リクエストのたびに再計算する必要は無く、ラベル追記漏れがあれば
     # アプリ起動時=create_app()呼び出し時点でRuntimeErrorにより気づける)
+    # Issue #517: プレイヤー管理ページ(server.pyが大きくなりすぎないよう別モジュールに置く)
+    player_pages.register_routes(app, db_path, _TEMPLATES, _static_asset_version, _connect)
+
     app.state.overlay_links = _overlay_widget_links(app)
     app.state.page_link_groups = _admin_page_link_groups(app)
 

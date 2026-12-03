@@ -1,0 +1,387 @@
+/* Issue #517: プレイヤー管理ページ(/players)専用のスタイル。
+   OBSには載せないため通常のページとして組む。見た目は/private-rooms(private_rooms.css)に揃える */
+body {
+    margin: 0;
+    padding: 16px;
+    font-family: sans-serif;
+    color: #222;
+    background: #fff;
+}
+
+.pl-page {
+    max-width: 900px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.pl-back {
+    font-size: 12px;
+    color: #1a73e8;
+    text-decoration: none;
+}
+
+.pl-back:hover {
+    text-decoration: underline;
+}
+
+.pl-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+h1 {
+    font-size: 16px;
+    margin: 0;
+}
+
+.pl-heading-sub {
+    font-weight: normal;
+    color: #666;
+    font-size: 13px;
+}
+
+.pl-add-toggle {
+    margin-left: auto;
+    font-size: 13px;
+    padding: 6px 14px;
+    border: none;
+    border-radius: 4px;
+    background: #1a73e8;
+    color: #fff;
+    cursor: pointer;
+}
+
+.pl-add-toggle[aria-expanded="true"] {
+    background: #f5f5f5;
+    color: #555;
+    box-shadow: inset 0 0 0 1px #c4c7cc;
+}
+
+.pl-message {
+    margin: 0;
+    font-size: 13px;
+    color: #1e7a34;
+}
+
+.pl-message-error {
+    color: #b3261e;
+}
+
+.pl-note {
+    margin: 0;
+    font-size: 12px;
+    color: #666;
+}
+
+.pl-muted {
+    color: #8a8f96;
+}
+
+.pl-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    align-items: baseline;
+    font-size: 12px;
+    color: #666;
+}
+
+.pl-summary b {
+    color: #222;
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* 狭い画面では表ごと横スクロールさせる */
+.pl-table {
+    overflow-x: auto;
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+}
+
+.pl-table-inner {
+    min-width: 600px;
+}
+
+.pl-row {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) 90px 110px 150px;
+    gap: 12px;
+    align-items: center;
+    padding: 10px 14px;
+    font-size: 14px;
+}
+
+.pl-head-row {
+    padding-top: 8px;
+    padding-bottom: 8px;
+    font-size: 12px;
+    color: #666;
+    background: #f8f9fa;
+    border-bottom: 1px solid #e3e6ea;
+}
+
+.pl-sort {
+    color: #666;
+    text-decoration: none;
+}
+
+.pl-sort:hover {
+    color: #1a73e8;
+}
+
+.pl-sort-active {
+    color: #1a73e8;
+    font-weight: bold;
+}
+
+.pl-player {
+    border-bottom: 1px solid #eef0f2;
+}
+
+.pl-player:last-child {
+    border-bottom: none;
+}
+
+.pl-player summary {
+    cursor: pointer;
+    list-style: none;
+}
+
+.pl-player summary::-webkit-details-marker {
+    display: none;
+}
+
+.pl-player summary:hover {
+    background: #f8f9fa;
+}
+
+.pl-marker::before {
+    content: "▸";
+    color: #888;
+}
+
+.pl-player[open] {
+    background: #f5f8ff;
+    border-bottom-color: #d7e3fb;
+}
+
+.pl-player[open] summary:hover {
+    background: transparent;
+}
+
+.pl-player[open] .pl-marker::before {
+    content: "▾";
+    color: #1a73e8;
+}
+
+.pl-name {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+}
+
+.pl-name-text {
+    font-weight: bold;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pl-memo-icon {
+    flex: none;
+    color: #888;
+}
+
+.pl-rank {
+    font-variant-numeric: tabular-nums;
+}
+
+.pl-alias-count {
+    font-size: 12px;
+    color: #666;
+}
+
+.pl-ocr-tag {
+    display: inline-block;
+    padding: 0 6px;
+    border: 1px dashed #c26a00;
+    border-radius: 10px;
+    background: #fff4e5;
+    color: #8a4b00;
+    font-size: 11px;
+}
+
+/* 行を開いたときの編集欄 */
+.pl-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 4px 14px 14px 42px;
+}
+
+.pl-edit-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.pl-add-form {
+    padding: 12px 14px;
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+    background: #f8f9fa;
+}
+
+.pl-edit-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: flex-end;
+}
+
+.pl-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.pl-field-label {
+    font-size: 12px;
+    color: #555;
+}
+
+.pl-field input,
+.pl-field select,
+.pl-field textarea,
+.pl-alias-add input {
+    font-size: 13px;
+    padding: 5px 6px;
+    border: 1px solid #c9ced4;
+    border-radius: 4px;
+    box-sizing: border-box;
+    max-width: 100%;
+    font-family: sans-serif;
+}
+
+.pl-name-input {
+    width: 170px;
+}
+
+.pl-rank-inputs {
+    display: flex;
+    gap: 4px;
+}
+
+.pl-rank-value {
+    width: 52px;
+}
+
+.pl-memo-field textarea {
+    width: 100%;
+    resize: vertical;
+}
+
+.pl-save {
+    font-size: 13px;
+    padding: 6px 16px;
+    border: none;
+    border-radius: 4px;
+    background: #1a73e8;
+    color: #fff;
+    cursor: pointer;
+}
+
+.pl-secondary {
+    font-size: 12px;
+    padding: 5px 12px;
+    border: 1px solid #c9ced4;
+    border-radius: 4px;
+    background: #fff;
+    cursor: pointer;
+}
+
+.pl-aliases {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pl-alias-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid #e3e6ea;
+    border-radius: 4px;
+    background: #fff;
+}
+
+.pl-alias-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 10px;
+    font-size: 13px;
+    border-bottom: 1px solid #eef0f2;
+}
+
+.pl-alias-row:last-child {
+    border-bottom: none;
+}
+
+.pl-alias-row form {
+    margin-left: auto;
+}
+
+.pl-alias-ocr {
+    background: #fff8ee;
+}
+
+.pl-alias-source {
+    width: 56px;
+    font-size: 11px;
+    color: #666;
+}
+
+.pl-alias-date {
+    font-size: 11px;
+}
+
+.pl-alias-add {
+    display: flex;
+    gap: 6px;
+}
+
+.pl-alias-add input {
+    width: 200px;
+}
+
+.pl-link-button {
+    border: none;
+    background: none;
+    padding: 0;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.pl-danger {
+    color: #b3261e;
+}
+
+.pl-delete {
+    padding-top: 10px;
+    border-top: 1px solid #e3e6ea;
+}
+
+.pl-danger-button {
+    font-size: 12px;
+    padding: 5px 12px;
+    border: 1px solid #e3b3b0;
+    border-radius: 4px;
+    background: #fff;
+    color: #b3261e;
+    cursor: pointer;
+}

@@ -207,6 +207,21 @@ Nintendo Switch Sports「サッカー」のプレイ映像をキャプチャー�
   - 試合を1つずつ別の部屋へ移す操作・取り消し機能は作らない(分ける・つなげるの組み合わせで足りるため)
 - 既存の部屋1・3(2026-09-08・09-21)は、負けた試合が丸ごと記録されなかった時期(Issue #423/#431)のため全勝に見える
 
+### プレイヤーDB(`/players`、Issue #517)
+
+専用部屋・大会(親Issue #516)で使う名簿。手動で入力し、`/admin`のリンク一覧(「記録の入力・修正」)から開く。見た目はArtifactのモックアップ3案(表にエイリアスを並べる/コンパクトな表+行を開いて編集/左右分割)から「コンパクトな表+行を開いて編集」をユーザーと選んだ。
+
+- **野良の記録とは結び付けない。** 既存の`goals.scorer_name`/`assist_name`をエイリアスでプレイヤーに結び付けることはせず、プレイヤーごとの得点数・アシスト数も持たない。得点・アシストの集計は専用部屋・大会の中でだけ行う(ユーザーとの相談で決定)。`ALLOWED_PLAYERS`とも別に持つ
+- テーブルは`players`(名前・両手/レッグバンドの最高ランク・メモ)と`player_aliases`(エイリアス=ゲーム内の表示名、登録元`source`が`manual`/`ocr`)。`database/players.py`が自分のスキーマを持ち、`db.connect()`が`ensure_schema()`を呼ぶ(`db.py`が大きくなりすぎないよう分けた)。入力の検証・照合キー・並び順はDB/Webに依存しない`players.py`、ページは`web/player_pages.py`(`create_app()`が`register_routes()`で登録する。このFastAPIのバージョンでは`include_router`すると`app.routes`に個々のパスが並ばず、`/admin`のリンク先チェック(Issue #505)で見つからないため、appに直接登録している)
+- **名前とエイリアスは全体で重複不可**(読み取った表示名が誰のことか一意に決まるようにするため)。照合キーはNFKC正規化+大文字/小文字を区別しない(`players.name_key`)。保存は入力どおりの文字。名前そのものも照合の対象にするため、名前と同じエイリアスは登録できない。名前とエイリアスをまたぐ重複はUNIQUE制約で表せないため、書き込み前にコードで確かめる
+- **最高ランクは「帯+整数」**(例: ∞45、S9)で、両手・レッグバンドのどちらか一方は必須(片方だけでもよい)。数値の範囲は∞0〜49/S0〜9/A0〜29(`manual_match.VS_TIER_VALUE_RANGES`と同じ)、B〜Eは範囲が分からないため0〜99だけを確かめる
+- **並べ替え**: 見出しで名前・両手・レッグバンドを並べ替えられる(既定は両手の降順)。最高ランクはランクの順(∞ > S > A > B > C > D > E、同じ帯の中では数値の大きい方が上。∞1はS9より上)で、未入力は昇順・降順どちらでも常に最後。並び順と開いている行はURLのクエリで持ち、保存後のリダイレクトでも保つ
+- 一覧は名前・最高ランク・エイリアスの件数だけを出し、行をクリックするとその場で編集欄(名前・最高ランク・メモ・エイリアス)が開く(`<details>`)。**メモの本文は一覧に出さない**(表示崩れを避けるため。メモがある人の名前の横にアイコンだけを出す)
+- **OCRの誤読から追加したエイリアス**(#521で入る)は点線の枠と「OCR」の印で区別し、件数欄にもOCRの件数を出す。どのエイリアスもその場で削除できる
+- 入力の誤りは、入力値を残したまま同じページで知らせる(リダイレクトしない)
+- プレイヤーの削除はエイリアスごと消す。大会のエントリー(#518)から参照されるようになったら、参照中は削除できないようにする。非表示の機能は作らない
+- 自動更新はしない(入力途中のフォームが差し替わらないように)
+
 ### 起動時の設定確認ゲート(`startup_gate.py`、Issue #379)
 
 「システムを起動できたこと自体に満足してしまい、専用部屋で遊ぶ日でも`room_type`を`random`のまま起動しっぱなしにしてしまう」といった設定忘れを防ぐため、起動直後は`/admin`・`/rank-entry`のWebダッシュボードだけを開き、OBS Virtual Camera・OBS(obs-websocket)・YouTube連携への実際の接続は`/admin`のフォームを送信するまで一切行わない。
@@ -614,16 +629,17 @@ src/
     ├── detection/          # 画像解析ロジック(banner.py: 勝敗バナー判定, rank_ocr.py: ランクOCR, motion.py: ピクセル差分監視, match_end.py: 「試合終了」バナー検知, matchmaking.py: VS画面検知, vs_rank.py: VS画面ランクOCR, team_color.py: チームカラー検知, virtual_camera.py: OBS仮想カメラのプレースホルダー画像検知, center_score.py: ゴール後の中央スコア表示の読み取り)
     ├── detection_config.py # detection/配下のROI・色閾値をconfig/detection.tomlから読み込むローダー
     ├── state/              # 試合の状態遷移(バナー表示→ランクアニメ→確定→暗転→マッチング)の管理
-    ├── database/           # SQLiteへの読み書き
+    ├── database/           # SQLiteへの読み書き(db.py: 試合・ゴール等, players.py: プレイヤーDB(Issue #517))
     ├── obs_control.py      # obs-websocket経由のOBSシーン自動切り替え(Issue #83)
     ├── manual_match.py     # 記録漏れ試合の手動追加の入力検証・挿入位置の判定(Issue #489、DB/Webに依存しない純粋な処理)
     ├── match_activity.py   # 試合の処理中かどうかの検知ループ→Webへの受け渡し(Issue #489)
+    ├── players.py          # プレイヤーDBの入力の検証・名前の照合キー・最高ランクの並び順(Issue #517、DB/Webに依存しない純粋な処理)
     ├── private_room.py     # 専用部屋の区切り(新しい部屋の要求・ランクを賭けた試合での野良への自動切り替え、Issue #506)
     ├── rank_estimate.py    # 過去の試合からのランク推定値の計算(Issue #486、DB/Webに依存しない純粋な計算)
     ├── rank_warnings.py    # 手動入力されたランク値の矛盾検出(Issue #407、DB/Webに依存しない純粋な判定)
     ├── virtual_camera_status.py # OBS仮想カメラから実際の映像が届いているかの監視(Issue #470)
     ├── youtube_chat.py     # YouTube Liveチャット連動「次に潜る時間」検知(Issue #265)
-    └── web/                # 配信画面向けダッシュボード(server.py: FastAPIアプリ, runner.py: 別スレッドでのuvicorn起動, templates/: Jinja2テンプレート, static/: CSS等の静的ファイル)
+    └── web/                # 配信画面向けダッシュボード(server.py: FastAPIアプリ, player_pages.py: プレイヤー管理ページ, runner.py: 別スレッドでのuvicorn起動, templates/: Jinja2テンプレート, static/: CSS等の静的ファイル)
 ```
 
 - `detection/`は当面`banner.py` / `rank_ocr.py` / `motion.py` / `league_change.py` / `goal.py` / `match_end.py` / `matchmaking.py` / `vs_rank.py` / `team_color.py` / `virtual_camera.py` / `center_score.py`のフラット構成とする。追加OCRなど将来の機能追加が必要になった段階で、その都度サブディレクトリに整理し直してよい(先回りして細分化しない)

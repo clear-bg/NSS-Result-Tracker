@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>プレイヤー</title>
+<link rel="stylesheet" href="/static/players.css?v={{ players_css_version }}">
+</head>
+<body>
+{# Issue #517: プレイヤー管理ページ。見た目はArtifactのモックアップ3案から
+   「コンパクトな表+行を開いて編集」の案をユーザーと選んだ #}
+{% macro rank_fields(prefix, label, form) %}
+<div class="pl-field">
+  <span class="pl-field-label">{{ label }}</span>
+  <span class="pl-rank-inputs">
+    <select name="{{ prefix }}_tier" aria-label="{{ label }}の帯">
+      <option value=""{% if not form[prefix ~ '_tier'] %} selected{% endif %}>—</option>
+      {% for tier in tiers %}<option value="{{ tier }}"{% if form[prefix ~ '_tier'] == tier %} selected{% endif %}>{{ tier }}</option>{% endfor %}
+    </select>
+    <input name="{{ prefix }}_value" type="text" inputmode="numeric" class="pl-rank-value" aria-label="{{ label }}の数値" value="{{ form[prefix ~ '_value'] }}">
+  </span>
+</div>
+{% endmacro %}
+{% macro sort_fields() %}<input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="dir" value="{{ dir }}">{% endmacro %}
+<div class="pl-page">
+  <a class="pl-back" href="/admin">← 設定画面へ戻る</a>
+  <div class="pl-head">
+    <h1>プレイヤー <span class="pl-heading-sub">専用部屋・大会で使う名簿</span></h1>
+    <button type="button" class="pl-add-toggle" id="pl-add-toggle" aria-expanded="{{ 'true' if add_form_open else 'false' }}" aria-controls="pl-add-form">＋ プレイヤーを追加</button>
+  </div>
+  {% if status_message %}<p class="pl-message">{{ status_message }}</p>{% endif %}
+  {% if error and not error_player_id %}<p class="pl-message pl-message-error">{{ error }}</p>{% endif %}
+
+  <form class="pl-edit-form pl-add-form" id="pl-add-form" method="post" action="/players"{% if not add_form_open %} hidden{% endif %}>
+    {{ sort_fields() }}
+    <div class="pl-edit-fields">
+      <div class="pl-field">
+        <label class="pl-field-label" for="pl-add-name">名前</label>
+        <input id="pl-add-name" name="name" type="text" class="pl-name-input" value="{{ add_form.name }}">
+      </div>
+      {{ rank_fields("both", "両手の最高ランク", add_form) }}
+      {{ rank_fields("leg", "レッグバンドの最高ランク", add_form) }}
+      <button type="submit" class="pl-save">追加</button>
+    </div>
+    <div class="pl-field pl-memo-field">
+      <label class="pl-field-label" for="pl-add-memo">メモ(任意)</label>
+      <textarea id="pl-add-memo" name="memo" rows="2">{{ add_form.memo }}</textarea>
+    </div>
+    <p class="pl-note">最高ランクは両手・レッグバンドのどちらか一方は必須です。</p>
+  </form>
+
+  <div class="pl-summary">
+    <span><b>{{ total }}</b> 人</span>
+    <span>行をクリックすると編集が開きます</span>
+    <span>ランクの並び順: ∞ &gt; S &gt; A &gt; B &gt; C &gt; D &gt; E(未入力は常に最後)</span>
+  </div>
+
+  {% if players %}
+  <div class="pl-table">
+    <div class="pl-table-inner">
+      <div class="pl-row pl-head-row">
+        <span></span>
+        {% for header in headers %}
+        <a class="pl-sort{% if header.active %} pl-sort-active{% endif %}" href="{{ header.url }}" aria-sort="{{ header.aria_sort }}">{{ header.label }} <span aria-hidden="true">{{ header.indicator }}</span></a>
+        {% endfor %}
+        <span>エイリアス</span>
+      </div>
+      {% for player in players %}
+      <details class="pl-player" id="player-{{ player.id }}"{% if open_id == player.id %} open{% endif %}>
+        <summary class="pl-row">
+          <span class="pl-marker" aria-hidden="true"></span>
+          <span class="pl-name">
+            <span class="pl-name-text">{{ player.name }}</span>
+            {% if player.has_memo %}<svg class="pl-memo-icon" width="13" height="13" viewBox="0 0 16 16" role="img" aria-label="メモあり"><title>メモあり</title><path d="M3 2h7l3 3v9H3z M10 2v3h3 M5 8h6 M5 11h4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>{% endif %}
+          </span>
+          <span class="pl-rank">{% if player.both_label %}{{ player.both_label }}{% else %}<span class="pl-muted">—</span>{% endif %}</span>
+          <span class="pl-rank">{% if player.leg_label %}{{ player.leg_label }}{% else %}<span class="pl-muted">—</span>{% endif %}</span>
+          <span class="pl-alias-count">{% if player.alias_count %}{{ player.alias_count }}件{% else %}<span class="pl-muted">なし</span>{% endif %}{% if player.ocr_count %} <span class="pl-ocr-tag">OCR {{ player.ocr_count }}</span>{% endif %}</span>
+        </summary>
+        <div class="pl-detail">
+          {% if error and error_player_id == player.id %}<p class="pl-message pl-message-error">{{ error }}</p>{% endif %}
+          <form class="pl-edit-form" method="post" action="/players/{{ player.id }}">
+            {{ sort_fields() }}
+            <div class="pl-edit-fields">
+              <div class="pl-field">
+                <label class="pl-field-label" for="pl-name-{{ player.id }}">名前</label>
+                <input id="pl-name-{{ player.id }}" name="name" type="text" class="pl-name-input" value="{{ player.form.name }}">
+              </div>
+              {{ rank_fields("both", "両手の最高ランク", player.form) }}
+              {{ rank_fields("leg", "レッグバンドの最高ランク", player.form) }}
+              <button type="submit" class="pl-save">保存</button>
+            </div>
+            <div class="pl-field pl-memo-field">
+              <label class="pl-field-label" for="pl-memo-{{ player.id }}">メモ</label>
+              <textarea id="pl-memo-{{ player.id }}" name="memo" rows="2">{{ player.form.memo }}</textarea>
+            </div>
+          </form>
+
+          <div class="pl-aliases">
+            <span class="pl-field-label">エイリアス(ゲーム内の表示名。名前そのものは登録しなくても照合されます)</span>
+            {% if player.aliases %}
+            <div class="pl-alias-list">
+              {% for alias in player.aliases %}
+              <div class="pl-alias-row{% if alias.is_ocr %} pl-alias-ocr{% endif %}">
+                <span class="pl-alias-source">{% if alias.is_ocr %}<span class="pl-ocr-tag">OCR</span>{% else %}手動{% endif %}</span>
+                <span class="pl-alias-text">{{ alias.alias }}</span>
+                <span class="pl-muted pl-alias-date">{{ alias.added_at }} 追加</span>
+                <form method="post" action="/players/{{ player.id }}/aliases/{{ alias.id }}/delete">
+                  {{ sort_fields() }}
+                  <button type="submit" class="pl-link-button pl-danger" aria-label="エイリアス「{{ alias.alias }}」を削除">削除</button>
+                </form>
+              </div>
+              {% endfor %}
+            </div>
+            {% endif %}
+            <form class="pl-alias-add" method="post" action="/players/{{ player.id }}/aliases">
+              {{ sort_fields() }}
+              <input name="alias" type="text" placeholder="エイリアスを追加" aria-label="{{ player.name }}のエイリアス" value="{{ player.form.alias or '' }}">
+              <button type="submit" class="pl-secondary">追加</button>
+            </form>
+          </div>
+
+          <form class="pl-delete" method="post" action="/players/{{ player.id }}/delete" data-confirm="プレイヤー「{{ player.name }}」をエイリアス({{ player.alias_count }}件)ごと削除します。">
+            {{ sort_fields() }}
+            <button type="submit" class="pl-danger-button">プレイヤーを削除</button>
+          </form>
+        </div>
+      </details>
+      {% endfor %}
+    </div>
+  </div>
+  {% else %}
+  <p class="pl-note">プレイヤーはまだいません。「＋ プレイヤーを追加」から登録してください。</p>
+  {% endif %}
+</div>
+<script>
+(function () {
+  var toggle = document.getElementById("pl-add-toggle");
+  var form = document.getElementById("pl-add-form");
+  toggle.addEventListener("click", function () {
+    var opening = form.hidden;
+    form.hidden = !opening;
+    toggle.setAttribute("aria-expanded", opening ? "true" : "false");
+    if (opening) {
+      document.getElementById("pl-add-name").focus();
+    }
+  });
+  document.querySelectorAll(".pl-delete[data-confirm]").forEach(function (deleteForm) {
+    deleteForm.addEventListener("submit", function (event) {
+      if (!window.confirm(deleteForm.dataset.confirm)) {
+        event.preventDefault();
+      }
+    });
+  });
+  // 保存・追加の後に開いた行が画面外にあれば、そこまでスクロールする
+  var opened = document.querySelector(".pl-player[open]");
+  if (opened) {
+    opened.scrollIntoView({ block: "nearest" });
+  }
+})();
+</script>
+</body>
+</html>

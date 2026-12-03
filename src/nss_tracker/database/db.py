@@ -88,6 +88,7 @@ from nss_tracker.config import (
     is_allowed_player,
 )
 from nss_tracker import manual_match, private_room, rank_estimate
+from nss_tracker.database import players as player_db
 from nss_tracker.detection.vs_rank import SlotRank
 from nss_tracker.state.match_state import MatchResult
 from nss_tracker.timeutil import JST, now_jst
@@ -718,6 +719,8 @@ def connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     _migrate_matches_add_rank_after_estimate(conn)
     _migrate_matches_add_interrupted_and_score(conn)
     _migrate_matches_add_private_room_id(conn)
+    # Issue #517: プレイヤーDB(専用部屋・大会の名簿)は別モジュールが自分のテーブルを持つ
+    player_db.ensure_schema(conn)
     logger.info("DBに接続しました: %s", Path(db_path).resolve())
     return conn
 
