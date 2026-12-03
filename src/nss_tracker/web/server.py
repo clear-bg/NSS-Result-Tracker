@@ -190,7 +190,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
-from nss_tracker.web import player_pages
+from nss_tracker.tournaments import core as tournament_core
+from nss_tracker.web import player_pages, tournament_pages
 
 from nss_tracker import (
     detection_pause,
@@ -226,6 +227,7 @@ from nss_tracker.database.db import (
     merge_private_rooms,
     set_match_excluded,
     split_private_room,
+    set_private_room_tournament,
     update_private_room,
     delete_rank_warning_ack,
     fetch_all_matches,
@@ -1493,7 +1495,7 @@ _ADMIN_PAGE_LINK_GROUPS = (
             ("/players", "プレイヤー"),
         ),
     ),
-    ("記録を見る", (("/private-rooms", "専用部屋一覧"),)),
+    ("記録を見る", (("/private-rooms", "専用部屋一覧"), ("/tournaments", "大会"))),
 )
 
 
@@ -2174,6 +2176,7 @@ def _private_room_summary(row: sqlite3.Row) -> dict:
         "started_at": _format_private_room_started_at(row["started_at"] or row["first_detected_at"]),
         "title": row["title"],
         "host_name": row["host_name"],
+        "stage_name": row["stage_name"],  # Issue #518: 大会の本番の部屋の段階名
         **_private_room_counts_text(counts),
     }
 
@@ -2308,6 +2311,9 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
         match_rows = fetch_private_room_matches(conn, room_id)
         goal_rows = fetch_private_room_goals(conn, room_id)
         previous_row, next_row = fetch_adjacent_private_rooms(conn, room_id)
+        # Issue #518: 大会の部屋なら見出しの印と戻り先を大会ページにする。編集欄の大会の選択肢
+        tournament_link = tournament_pages.room_link_label(conn, row)
+        tournament_choices = tournament_pages.tournament_choices(conn)
     finally:
         conn.close()
     goal_counts: dict[int, int] = {}
@@ -2353,6 +2359,11 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
             else ""
         ),
         "auto_started_at": _format_private_room_started_at(row["first_detected_at"]),
+        "tournament_link": tournament_link,
+        "tournament_choices": tournament_choices,
+        "edit_tournament_id": row["tournament_id"],
+        "edit_tournament_kind": row["tournament_kind"] or "practice",
+        "edit_stage_name": row["stage_name"] or "",
         # Issue #513: 部屋を分ける・つなげる
         "in_progress": match_activity.is_in_progress(),
         "previous_room": _adjacent_room_for_merge(previous_row, earlier=previous_row, later=row),
@@ -2853,11 +2864,20 @@ def create_app(db_path: Path) -> FastAPI:
         title: str = Form(""),
         host_name: str = Form(""),
         started_at: str = Form(""),
+        tournament_id: str = Form(""),
+        tournament_kind: str = Form("practice"),
+        stage_name: str = Form(""),
     ):
-        """専用部屋のタイトル・主催者名・開始時刻を保存する(Issue #511)。
+        """専用部屋のタイトル・主催者名・開始時刻と、大会の紐付けを保存する(Issue #511/#518)。
 
         空欄はNULLとして保存する。開始時刻を空欄にすると、自動(最初の試合の記録時刻)に戻る。
+        大会を「なし」にすると普通の専用部屋に戻る。段階名は本番の部屋にだけ残す。
         """
+        try:
+            stage_name_value = tournament_core.clean_stage_name(stage_name)
+        except tournament_core.TournamentInputError as error:
+            return RedirectResponse(f"/private-rooms/{room_id}?error={quote(str(error))}", status_code=303)
+        tournament_id_value = int(tournament_id) if tournament_id.strip().isdigit() else None
         started_at_value = None
         if started_at.strip():
             try:
@@ -2874,6 +2894,13 @@ def create_app(db_path: Path) -> FastAPI:
                 title=title.strip() or None,
                 host_name=host_name.strip() or None,
                 started_at=started_at_value,
+            )
+            set_private_room_tournament(
+                conn,
+                room_id,
+                tournament_id=tournament_id_value,
+                tournament_kind=tournament_kind,
+                stage_name=stage_name_value,
             )
         except ValueError:
             raise HTTPException(status_code=404, detail="専用部屋が見つかりません")
@@ -3252,6 +3279,10 @@ def create_app(db_path: Path) -> FastAPI:
     # アプリ起動時=create_app()呼び出し時点でRuntimeErrorにより気づける)
     # Issue #517: プレイヤー管理ページ(server.pyが大きくなりすぎないよう別モジュールに置く)
     player_pages.register_routes(app, db_path, _TEMPLATES, _static_asset_version, _connect)
+    # Issue #518: 大会一覧・大会ページ(同じ理由で別モジュール)
+    tournament_pages.register_routes(
+        app, db_path, _TEMPLATES, _static_asset_version, _connect, _private_room_summary, _private_room_counts_text
+    )
 
     app.state.overlay_links = _overlay_widget_links(app)
     app.state.page_link_groups = _admin_page_link_groups(app)

@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>大会一覧</title>
+<link rel="stylesheet" href="/static/private_rooms.css?v={{ private_rooms_css_version }}">
+<link rel="stylesheet" href="/static/tournaments.css?v={{ tournaments_css_version }}">
+</head>
+<body>
+{# Issue #518: 大会一覧。見た目はArtifactのモックアップから「これから/終わった」で分ける案をユーザーと選んだ #}
+{% macro day_fields(days) %}
+<div class="tn-days" data-days>
+  {% for day in days %}<div class="tn-day"><input type="datetime-local" name="day" value="{{ day }}" aria-label="本番の日程"><button type="button" class="tn-link-button tn-danger" data-remove-day>削除</button></div>{% endfor %}
+  <div class="tn-day"><input type="datetime-local" name="day" value="" aria-label="本番の日程"><button type="button" class="tn-link-button tn-danger" data-remove-day>削除</button></div>
+</div>
+<button type="button" class="tn-add-day" data-add-day>＋ 日を追加</button>
+{% endmacro %}
+<div class="pr-page">
+  <a class="pr-back" href="/admin">← 設定画面へ戻る</a>
+  <div class="tn-head">
+    <h1>大会</h1>
+    <button type="button" class="tn-primary-toggle" id="tn-create-toggle" aria-expanded="{{ 'true' if form_open else 'false' }}" aria-controls="tn-create-form">＋ 大会を登録</button>
+  </div>
+  {% if status_message %}<p class="pr-message">{{ status_message }}</p>{% endif %}
+  {% if error %}<p class="pr-message pr-message-error">{{ error }}</p>{% endif %}
+
+  <form class="tn-form" id="tn-create-form" method="post" action="/tournaments"{% if not form_open %} hidden{% endif %}>
+    <div class="tn-fields">
+      <div class="pr-field"><label for="tn-name">大会名(必須)</label><input id="tn-name" name="name" type="text" value="{{ form.name }}"></div>
+      <div class="pr-field"><label for="tn-code">大会ID(英小文字・数字・_。登録後は変えられません)</label><input id="tn-code" name="code" type="text" value="{{ form.code }}" placeholder="winter_cup_2026"></div>
+      <div class="pr-field"><label for="tn-format">形式</label>
+        <select id="tn-format" name="entry_format">{% for key, entry_format in formats.items() %}<option value="{{ key }}"{% if form.entry_format == key %} selected{% endif %}>{{ entry_format.label }}</option>{% endfor %}</select>
+      </div>
+      <div class="pr-field"><label for="tn-host">主催者</label><input id="tn-host" name="host_name" type="text" value="{{ form.host_name }}"></div>
+    </div>
+    <div class="pr-field"><span class="tn-label">本番の日程(未定なら空欄のままでよい)</span>{{ day_fields(form.days) }}</div>
+    <div class="pr-field"><label for="tn-memo">メモ(ルールなど)</label><textarea id="tn-memo" name="memo" rows="3">{{ form.memo }}</textarea></div>
+    <div><button type="submit" class="pr-save">登録</button></div>
+  </form>
+
+  <section class="pr-section">
+    <h2>これから(練習中・日程未定)</h2>
+    {% if upcoming %}
+    <div class="pr-table"><div class="pr-table-inner">
+      {% for row in upcoming %}
+      <a class="pr-row tn-list-row pr-link" href="/tournaments/{{ row.id }}">
+        <span class="tn-list-main"><span class="tn-list-name">{{ row.name }}</span><span class="tn-list-sub">{{ row.sub }}{% if row.mine_missing %} ・ <span class="tn-warning">自分のチームが未設定</span>{% endif %}</span></span>
+        <span class="tn-list-date">{% if row.date %}{{ row.date }}{% else %}<span class="pr-muted">日程未定</span>{% endif %}{% if row.countdown %}<span class="tn-countdown">{{ row.countdown }}</span>{% endif %}</span>
+        <span class="tn-list-result">練習 {{ row.practice }}</span>
+      </a>
+      {% endfor %}
+    </div></div>
+    {% else %}
+    <p class="pr-note">これからの大会はありません。</p>
+    {% endif %}
+  </section>
+
+  <section class="pr-section">
+    <h2>終わった大会</h2>
+    {% if finished %}
+    <div class="pr-table"><div class="pr-table-inner">
+      {% for row in finished %}
+      <a class="pr-row tn-list-row pr-link" href="/tournaments/{{ row.id }}">
+        <span class="tn-list-main"><span class="tn-list-name">{{ row.name }}</span><span class="tn-list-sub">{{ row.sub }}</span></span>
+        <span class="tn-list-date">{{ row.date }}</span>
+        <span class="tn-list-result">本番 {{ row.main }}<span class="tn-list-sub">練習 {{ row.practice }}</span></span>
+      </a>
+      {% endfor %}
+    </div></div>
+    {% else %}
+    <p class="pr-note">終わった大会はまだありません。</p>
+    {% endif %}
+    <p class="pr-note">本番の最後の日を過ぎた大会が「終わった大会」に移ります。練習・本番は「試合数 勝-分-負」です。</p>
+  </section>
+</div>
+<script src="/static/tournaments.js?v={{ tournaments_js_version }}"></script>
+<script>
+(function () {
+  var toggle = document.getElementById("tn-create-toggle");
+  var form = document.getElementById("tn-create-form");
+  toggle.addEventListener("click", function () {
+    var opening = form.hidden;
+    form.hidden = !opening;
+    toggle.setAttribute("aria-expanded", opening ? "true" : "false");
+    if (opening) {
+      document.getElementById("tn-name").focus();
+    }
+  });
+})();
+</script>
+</body>
+</html>

@@ -424,3 +424,44 @@ h1 {
 .pr-manage-open .pr-manage-only {
     display: block;
 }
+
+/* Issue #518: 大会の部屋の印と、編集欄の大会の紐付け */
+.pr-tournament-badge {
+    display: inline-block;
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 10px;
+    background: #fff4dc;
+    color: #8a5a00;
+    border: 1px solid #f0d49a;
+}
+
+.pr-tournament-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.pr-tournament-fields[hidden],
+.pr-field[hidden] {
+    display: none;
+}
+
+.pr-field select {
+    font-size: 14px;
+    padding: 6px 8px;
+    border: 1px solid #c4c7cc;
+    border-radius: 4px;
+    max-width: 100%;
+}
+
+.pr-field-label {
+    font-size: 13px;
+    color: #444;
+}
+
+.pr-radio-group {
+    display: flex;
+    gap: 16px;
+    font-size: 14px;
+}
