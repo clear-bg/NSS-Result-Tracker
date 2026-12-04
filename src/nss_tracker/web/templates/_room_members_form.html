@@ -1,0 +1,240 @@
+{# Issue #528: 専用部屋のメンバーの入力欄。部屋の設定画面(/private-rooms/new)と部屋のページの
+   メンバー編集で使う。外側の<form>の中に置く。必要な値: member_rows, name_lookup
+   照合の状態と「部屋を作成すると」の一覧は下のスクリプトが入力のたびに出し直す #}
+<div class="rm-members" id="rm-members">
+  <div class="rm-table">
+    <div class="rm-row rm-head"><span>#</span><span>プレイヤー名</span><span></span><span>名前と同じ</span><span>ゲーム内の名前</span><span></span></div>
+    <div class="rm-rows">
+      {% for row in member_rows %}
+      <div class="rm-row{% if row.same %} rm-row-same{% endif %}">
+        <span class="rm-no">{{ loop.index }}</span>
+        <input type="text" name="player_name" class="rm-player" value="{{ row.player_name }}" aria-label="プレイヤー名" autocomplete="off">
+        <span class="rm-status"></span>
+        <label class="rm-same-label"><input type="checkbox" class="rm-same"{% if row.same %} checked{% endif %}>同じ</label>
+        <input type="hidden" name="same_as_name" value="{{ '1' if row.same else '0' }}">
+        <input type="text" name="game_name" class="rm-game" value="{{ row.game_name }}" placeholder="後で入力" aria-label="ゲーム内の名前" autocomplete="off"{% if row.same %} readonly{% endif %}>
+        <input type="hidden" name="register_alias" value="{{ '1' if row.register else '0' }}">
+        <button type="button" class="rm-remove" aria-label="この行を消す">×</button>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  <div><button type="button" class="rm-add">＋ メンバーを追加</button></div>
+  <template class="rm-row-template">
+    <div class="rm-row">
+      <span class="rm-no"></span>
+      <input type="text" name="player_name" class="rm-player" value="" aria-label="プレイヤー名" autocomplete="off">
+      <span class="rm-status"></span>
+      <label class="rm-same-label"><input type="checkbox" class="rm-same">同じ</label>
+      <input type="hidden" name="same_as_name" value="0">
+      <input type="text" name="game_name" class="rm-game" value="" placeholder="後で入力" aria-label="ゲーム内の名前" autocomplete="off">
+      <input type="hidden" name="register_alias" value="0">
+      <button type="button" class="rm-remove" aria-label="この行を消す">×</button>
+    </div>
+  </template>
+  <div class="rm-summary" aria-live="polite">
+    <div class="rm-summary-block"><span class="rm-summary-label" data-label="added">プレイヤーDBに追加する</span><div class="rm-summary-body" data-block="added"></div></div>
+    <div class="rm-summary-block"><span class="rm-summary-label">ゲーム内の名前をエイリアスに登録する</span><div class="rm-summary-body" data-block="aliases"></div></div>
+    <div class="rm-summary-block" data-block-wrap="warnings"><span class="rm-summary-label">⚠ 注意</span><div class="rm-summary-body" data-block="warnings"></div></div>
+    <div class="rm-summary-block"><span class="rm-summary-label">ゲーム内の名前が未入力</span><div class="rm-summary-body" data-block="blank"></div></div>
+  </div>
+  <script type="application/json" id="rm-name-lookup">{{ name_lookup|tojson }}</script>
+</div>
+<script>
+(function () {
+  var root = document.getElementById("rm-members");
+  if (!root) {
+    return;
+  }
+  var byKey = {};
+  JSON.parse(document.getElementById("rm-name-lookup").textContent).forEach(function (entry) {
+    byKey[entry.key] = entry;
+  });
+  // サーバー側の照合キー(players.name_key: NFKC正規化+casefold)に合わせる
+  function key(text) {
+    return (text || "").normalize("NFKC").trim().toLowerCase();
+  }
+  var body = root.querySelector(".rm-rows");
+  var template = root.querySelector(".rm-row-template");
+  function rows() {
+    return Array.prototype.slice.call(body.querySelectorAll(".rm-row"));
+  }
+  function element(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) {
+      node.className = className;
+    }
+    if (text !== undefined) {
+      node.textContent = text;
+    }
+    return node;
+  }
+  function syncSame(row) {
+    var same = row.querySelector(".rm-same").checked;
+    var game = row.querySelector(".rm-game");
+    row.querySelector('input[name="same_as_name"]').value = same ? "1" : "0";
+    game.readOnly = same;
+    row.classList.toggle("rm-row-same", same);
+    if (same) {
+      game.value = row.querySelector(".rm-player").value;
+    }
+  }
+  function fill(block, items, emptyText) {
+    var target = root.querySelector('[data-block="' + block + '"]');
+    target.textContent = "";
+    if (!items.length) {
+      target.appendChild(element("span", "rm-muted", emptyText));
+      return;
+    }
+    items.forEach(function (item) {
+      target.appendChild(typeof item === "string" ? element("div", "", item) : item);
+    });
+  }
+  function update() {
+    var list = rows();
+    var added = [];
+    var aliasItems = [];
+    var registered = [];
+    var warnings = [];
+    var blank = [];
+    var identities = {};
+    var gameKeys = {};
+    var newKeys = {};
+    var parsed = list.map(function (row, index) {
+      row.querySelector(".rm-no").textContent = index + 1;
+      var same = row.querySelector(".rm-same").checked;
+      var player = row.querySelector(".rm-player").value.trim();
+      var game = same ? player : row.querySelector(".rm-game").value.trim();
+      var entry = player ? byKey[key(player)] || null : null;
+      if (player && !entry) {
+        newKeys[key(player)] = true;
+      }
+      return { row: row, no: index + 1, same: same, player: player, game: game, entry: entry, warn: false };
+    });
+    parsed.forEach(function (item) {
+      var row = item.row;
+      var status = row.querySelector(".rm-status");
+      var register = row.querySelector('input[name="register_alias"]');
+      var candidate = false;
+      status.textContent = "";
+      status.className = "rm-status";
+      status.title = "";
+      if (!item.player) {
+        if (item.game && !item.same) {
+          warnings.push(item.no + "番: プレイヤー名が空欄です(ゲーム内の名前「" + item.game + "」)");
+          item.warn = true;
+        }
+        register.value = "0";
+        row.classList.toggle("rm-row-warn", item.warn);
+        return;
+      }
+      var identity = item.entry ? "id:" + item.entry.player_id : "new:" + key(item.player);
+      if (identities[identity]) {
+        warnings.push(item.no + "番「" + item.player + "」は" + identities[identity] + "と同じプレイヤーです");
+        item.warn = true;
+      } else {
+        identities[identity] = item.no + "番「" + item.player + "」";
+      }
+      if (item.entry) {
+        status.textContent = "✓";
+        status.classList.add("rm-status-known");
+        status.title = item.entry.kind === "alias" ? item.entry.player_name + "(エイリアスで一致)" : "登録済みのプレイヤー";
+      } else {
+        status.textContent = "＋";
+        status.classList.add("rm-status-new");
+        status.title = "作成時にプレイヤーDBへ追加";
+        added.push(item.player);
+      }
+      var ownerName = item.entry ? item.entry.player_name : item.player;
+      if (!item.game) {
+        blank.push(item.player);
+      } else {
+        var gameKey = key(item.game);
+        if (gameKeys[gameKey]) {
+          warnings.push("ゲーム内の名前「" + item.game + "」が" + gameKeys[gameKey] + "と重なっています(" + item.no + "番)");
+          item.warn = true;
+        } else {
+          gameKeys[gameKey] = item.no + "番";
+        }
+        var owner = byKey[gameKey];
+        if (gameKey === key(item.player)) {
+          if (item.entry && item.entry.kind === "alias") {
+            registered.push(item.game + "(" + ownerName + ")");
+          }
+        } else if (owner && item.entry && owner.player_id === item.entry.player_id) {
+          registered.push(item.game + "(" + ownerName + ")");
+        } else if (owner) {
+          warnings.push("「" + item.game + "」は別のプレイヤー(" + owner.player_name + ")の" +
+            (owner.kind === "alias" ? "エイリアス" : "名前") + "です(" + item.no + "番 " + item.player + ")");
+          item.warn = true;
+        } else if (newKeys[gameKey]) {
+          warnings.push("「" + item.game + "」はこの部屋の別のプレイヤーの名前です(" + item.no + "番 " + item.player + ")");
+          item.warn = true;
+        } else {
+          candidate = true;
+          var label = element("label", "rm-alias-option");
+          var box = document.createElement("input");
+          box.type = "checkbox";
+          box.checked = register.value === "1";
+          box.addEventListener("change", function () {
+            register.value = box.checked ? "1" : "0";
+          });
+          label.appendChild(box);
+          label.appendChild(document.createTextNode(item.game + " → " + ownerName));
+          aliasItems.push(label);
+        }
+      }
+      if (!candidate) {
+        register.value = "0";
+      }
+      row.querySelector(".rm-game").classList.toggle("rm-input-warn", item.warn && !!item.game);
+      row.classList.toggle("rm-row-warn", item.warn);
+    });
+    root.querySelector('[data-label="added"]').textContent = "プレイヤーDBに追加する(" + added.length + "人)";
+    fill("added", added.length ? [added.join("、")] : [], "なし");
+    var aliasBlock = aliasItems.slice();
+    if (registered.length) {
+      aliasBlock.push(element("div", "rm-registered", "✓ 登録済み: " + registered.join("、")));
+    }
+    fill("aliases", aliasBlock, "なし");
+    fill("warnings", warnings, "なし");
+    root.querySelector('[data-block-wrap="warnings"]').classList.toggle("rm-summary-warn", warnings.length > 0);
+    fill("blank", blank.length ? [blank.join("、") + "(後から部屋のページで入力できます)"] : [], "なし");
+  }
+  body.addEventListener("input", function (event) {
+    var row = event.target.closest(".rm-row");
+    if (row && event.target.classList.contains("rm-player") && row.querySelector(".rm-same").checked) {
+      row.querySelector(".rm-game").value = event.target.value;
+    }
+    update();
+  });
+  body.addEventListener("change", function (event) {
+    if (event.target.classList.contains("rm-same")) {
+      syncSame(event.target.closest(".rm-row"));
+      update();
+    }
+  });
+  body.addEventListener("click", function (event) {
+    if (event.target.classList.contains("rm-remove")) {
+      event.target.closest(".rm-row").remove();
+      update();
+    }
+  });
+  // 入力中のEnterで部屋を作成・保存してしまわないようにする
+  var form = root.closest("form");
+  if (form) {
+    form.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" && event.target.tagName === "INPUT" && event.target.type === "text") {
+        event.preventDefault();
+      }
+    });
+  }
+  root.querySelector(".rm-add").addEventListener("click", function () {
+    var row = template.content.firstElementChild.cloneNode(true);
+    body.appendChild(row);
+    update();
+    row.querySelector(".rm-player").focus();
+  });
+  update();
+})();
+</script>

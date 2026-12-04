@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>専用部屋を始める</title>
+<link rel="stylesheet" href="/static/private_rooms.css?v={{ private_rooms_css_version }}">
+</head>
+<body>
+{# Issue #528: 部屋の設定画面。見た目はArtifactのモックアップ(案C-1)をユーザーと選んだ:
+   メンバーの表 → ＋メンバーを追加 → 「部屋を作成すると」の一覧(横並び) → 一番下の右に「部屋を作成」 #}
+<div class="pr-page rm-page">
+  <a class="pr-back" href="/admin">← 設定画面へ戻る</a>
+  <div class="rm-heading">
+    <h1>専用部屋を始める</h1>
+    <span class="pr-heading-sub">{{ tournament_label or "普通の専用部屋" }}</span>
+  </div>
+  {% if unavailable %}<p class="pr-message pr-message-error">{{ unavailable }}</p>{% endif %}
+  {% if in_progress %}<p class="pr-message pr-message-error">試合の処理中は部屋を作れません。試合が終わってから押してください。</p>{% endif %}
+  {% if error %}<p class="pr-message pr-message-error">{{ error }}</p>{% endif %}
+  <form method="post" action="/private-rooms/new" class="rm-form">
+    <div class="rm-room-fields">
+      <label class="rm-room-field rm-room-title">タイトル(任意)<input type="text" name="title" value="{{ title }}"></label>
+      <label class="rm-room-field rm-room-host">主催者(任意)<input type="text" name="host_name" value="{{ host_name }}"></label>
+    </div>
+    {% if tournament_label %}<p class="pr-note">メンバーを空欄のまま作成すると、大会のエントリーのメンバーを候補にします。</p>{% endif %}
+    {% include "_room_members_form.html" %}
+    <div class="rm-submit">
+      {% if startup %}<span class="rm-submit-note">作成するとOBSへの接続を始めます。</span>{% endif %}
+      <span class="rm-submit-note">メンバーは後から部屋のページで追加・修正できます。</span>
+      <button type="submit" class="rm-create"{% if unavailable or in_progress %} disabled{% endif %}>部屋を作成</button>
+    </div>
+  </form>
+</div>
+</body>
+</html>

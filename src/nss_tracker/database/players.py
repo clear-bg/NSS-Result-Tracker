@@ -6,8 +6,9 @@
 専用部屋・大会の中でだけ行う)。
 
 テーブル:
-- players: プレイヤー。名前・両手/レッグバンドの最高ランク(帯+整数、どちらか一方は
-  必須)・メモ
+- players: プレイヤー。名前・両手/レッグバンドの最高ランク(帯+整数、どちらも任意)・メモ。
+  Issue #528で、専用部屋の設定画面から最高ランク無しで追加できるよう、どちらか一方を
+  必須にする制約を外した(既存DBはテーブルを作り直す、_migrate_players_rank_optional)
 - player_aliases: エイリアス(ゲーム内の表示名)。1人に複数付けられる。登録元
   (`source`)が`manual`(手で追加)か`ocr`(誤読した表示名から追加、#521)かを持つ
 
@@ -44,10 +45,9 @@ CREATE TABLE IF NOT EXISTS players (
     memo TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    -- 帯と数値は両方あるか両方NULL。両手・レッグバンドのどちらか一方は必須
+    -- 帯と数値は両方あるか両方NULL
     CHECK ((both_rank_tier IS NULL) = (both_rank_value IS NULL)),
-    CHECK ((leg_rank_tier IS NULL) = (leg_rank_value IS NULL)),
-    CHECK (both_rank_tier IS NOT NULL OR leg_rank_tier IS NOT NULL)
+    CHECK ((leg_rank_tier IS NULL) = (leg_rank_value IS NULL))
 );
 
 CREATE TABLE IF NOT EXISTS player_aliases (
@@ -68,6 +68,33 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     """プレイヤーDBのテーブルが無ければ作る(db.connect()から呼ばれる)。"""
     conn.executescript(_SCHEMA)
     conn.commit()
+    _migrate_players_rank_optional(conn)
+
+
+_OLD_RANK_REQUIRED_CHECK = "CHECK (both_rank_tier IS NOT NULL OR leg_rank_tier IS NOT NULL)"
+
+
+def _migrate_players_rank_optional(conn: sqlite3.Connection) -> None:
+    """最高ランクのどちらか一方を必須にしていた制約を外す(Issue #528)。
+
+    SQLiteはCHECK制約だけを外せないため、同じ列でテーブルを作り直して行を移す(idはそのまま)。
+    """
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'players'").fetchone()
+    if row is None or _OLD_RANK_REQUIRED_CHECK not in row[0]:
+        return
+    players_sql = _SCHEMA[_SCHEMA.index("CREATE TABLE IF NOT EXISTS players") : _SCHEMA.index(");") + 2]
+    # 新しいテーブルを作ってから古い方を消し、名前を付け替える(古い方の名前を変えると、
+    # player_aliasesなど他のテーブルの参照先まで書き換わってしまうため)
+    with conn:
+        conn.execute(players_sql.replace("CREATE TABLE IF NOT EXISTS players", "CREATE TABLE players_new_528", 1))
+        conn.execute(
+            "INSERT INTO players_new_528 (id, name, name_key, both_rank_tier, both_rank_value, leg_rank_tier, "
+            "leg_rank_value, memo, created_at, updated_at) SELECT id, name, name_key, both_rank_tier, both_rank_value, "
+            "leg_rank_tier, leg_rank_value, memo, created_at, updated_at FROM players"
+        )
+        conn.execute("DROP TABLE players")
+        conn.execute("ALTER TABLE players_new_528 RENAME TO players")
+    logger.info("プレイヤーDBの最高ランクを任意にしました(playersテーブルを作り直しました)")
 
 
 @dataclass(frozen=True)
@@ -242,6 +269,17 @@ def delete_player(conn: sqlite3.Connection, player_id: int) -> None:
         raise PlayerInputError(
             f"「{current.name}」は大会のエントリーに入っているため削除できません: {'、'.join(tournament_names)}"
         )
+    # Issue #528: 専用部屋のメンバーに入っている間も削除できない
+    room_names = [
+        row["title"] or f"{row['id']}番の部屋"
+        for row in conn.execute(
+            "SELECT DISTINCT r.id, r.title FROM private_room_members m JOIN private_rooms r ON r.id = m.private_room_id "
+            "WHERE m.player_id = ? ORDER BY r.id",
+            (player_id,),
+        )
+    ]
+    if room_names:
+        raise PlayerInputError(f"「{current.name}」は専用部屋のメンバーに入っているため削除できません: {'、'.join(room_names)}")
     conn.execute("DELETE FROM player_aliases WHERE player_id = ?", (player_id,))
     conn.execute("DELETE FROM players WHERE id = ?", (player_id,))
     conn.commit()

@@ -465,3 +465,239 @@ h1 {
     gap: 16px;
     font-size: 14px;
 }
+
+/* Issue #528: 部屋の設定画面(/private-rooms/new)と部屋のページのメンバー入力欄。
+   見た目はArtifactのモックアップ案C-1 */
+.rm-page {
+    max-width: 860px;
+    gap: 14px;
+}
+
+.rm-heading {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+}
+
+.rm-form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.rm-room-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+}
+
+.rm-room-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: #555;
+}
+
+.rm-room-title {
+    width: 300px;
+}
+
+.rm-room-host {
+    width: 220px;
+}
+
+.rm-page input[type="text"],
+.rm-members input[type="text"] {
+    font: inherit;
+    font-size: 13px;
+    padding: 5px 7px;
+    border: 1px solid #c4c7cc;
+    border-radius: 4px;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+}
+
+.rm-members {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.rm-table {
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.rm-row {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 220px) 22px 72px minmax(0, 220px) 28px;
+    gap: 10px;
+    align-items: center;
+    padding: 7px 12px;
+    border-bottom: 1px solid #eef0f2;
+    font-size: 13px;
+}
+
+.rm-rows .rm-row:last-child {
+    border-bottom: none;
+}
+
+.rm-head {
+    padding: 8px 12px;
+    background: #f8f9fa;
+    border-bottom: 1px solid #e3e6ea;
+    font-size: 12px;
+    color: #666;
+}
+
+.rm-no {
+    color: #888;
+}
+
+.rm-row-warn {
+    background: #fdf3f2;
+}
+
+.rm-members input.rm-input-warn {
+    border-color: #d93025;
+}
+
+/* 「名前と同じ」: 空欄(後で入力)と見分けられるよう、暗くして入力できなくする */
+.rm-members input.rm-game[readonly] {
+    background: #eef0f2;
+    color: #8a8f96;
+    border-color: #dfe2e6;
+}
+
+.rm-status {
+    font-weight: bold;
+    cursor: default;
+}
+
+.rm-status-known {
+    color: #1e7a34;
+}
+
+.rm-status-new {
+    color: #9a5b00;
+}
+
+.rm-same-label {
+    font-size: 12px;
+    display: flex;
+    gap: 4px;
+    align-items: center;
+}
+
+.rm-remove {
+    border: none;
+    background: none;
+    color: #999;
+    font-size: 16px;
+    cursor: pointer;
+}
+
+.rm-remove:hover {
+    color: #d93025;
+}
+
+.rm-add {
+    font: inherit;
+    font-size: 13px;
+    padding: 7px 14px;
+    border: 1px solid #1a73e8;
+    color: #1a73e8;
+    background: #fff;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.rm-summary {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+    padding: 14px 16px;
+    background: #f8f9fa;
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+    font-size: 13px;
+}
+
+.rm-summary-block {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.rm-summary-label {
+    font-size: 12px;
+    color: #666;
+}
+
+.rm-summary-body {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    overflow-wrap: anywhere;
+}
+
+.rm-summary-warn,
+.rm-summary-warn .rm-summary-label {
+    color: #b3261e;
+}
+
+.rm-muted {
+    color: #8a8f96;
+}
+
+.rm-alias-option {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.rm-registered {
+    font-size: 12px;
+    color: #1e7a34;
+}
+
+.rm-submit {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.rm-submit-note {
+    font-size: 12px;
+    color: #555;
+}
+
+.rm-create {
+    font: inherit;
+    font-size: 14px;
+    padding: 9px 22px;
+    border: none;
+    color: #fff;
+    background: #1a73e8;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.rm-create:hover {
+    background: #0b57d0;
+}
+
+.rm-create:disabled {
+    background: #a8c7fa;
+    cursor: not-allowed;
+}
+
+/* 部屋のページのメンバー一覧(表示用) */
+.rm-member-list .pr-row {
+    grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr);
+}
