@@ -153,18 +153,24 @@ def _get_name_reader():
     )
 
 
-def _read_panel_lines(frame: np.ndarray, roi: tuple[int, int, int, int]) -> list[tuple[float, str, float]]:
+def _read_panel_boxes(frame: np.ndarray, roi: tuple[int, int, int, int]) -> list[tuple[float, float, float, str, float]]:
+    """roiの領域をOCRし、検出した文字列ごとに(左端x, 上端y, 下端y, 文字列, 信頼度)を返す。"""
     x1, y1, x2, y2 = roi
     crop = frame[y1:y2, x1:x2]
     results = _get_name_reader().predict(crop)
 
-    lines: list[tuple[float, str, float]] = []
+    boxes: list[tuple[float, float, float, str, float]] = []
     for result in results:
         texts = result.get("rec_texts", [])
         scores = result.get("rec_scores", [])
-        boxes = result.get("rec_boxes", [])
-        for text, score, box in zip(texts, scores, boxes):
-            lines.append((float(box[1]), text, float(score)))
+        rec_boxes = result.get("rec_boxes", [])
+        for text, score, box in zip(texts, scores, rec_boxes):
+            boxes.append((float(box[0]), float(box[1]), float(box[3]), text, float(score)))
+    return boxes
+
+
+def _read_panel_lines(frame: np.ndarray, roi: tuple[int, int, int, int]) -> list[tuple[float, str, float]]:
+    lines = [(top, text, score) for _left, top, _bottom, text, score in _read_panel_boxes(frame, roi)]
     lines.sort(key=lambda line: line[0])
     return lines
 
@@ -174,14 +180,39 @@ def _label_matches(frame: np.ndarray, roi: tuple[int, int, int, int], variants: 
     return any(text in variants for _y, text, _score in _read_panel_lines(frame, roi))
 
 
+def _join_name_boxes(boxes: list[tuple[float, float, float, str, float]]) -> Optional[tuple[str, float]]:
+    """OCRの検出結果から、最も下の行の文字列を左から順につなげて1つの名前にする(Issue #527)。
+
+    名前の途中に空白がある場合(「姓 名」等)、OCRは空白の前後を別々の文字列として
+    検出する。以前は最後の1つしか返していなかったため、片方の語しか記録されなかった。
+    上下方向の範囲が重なる文字列を同じ行とみなし、空白1つでつなげる。信頼度は
+    つなげた文字列の最小値(一番自信の無い部分に合わせる)。
+
+    複数行検出された場合に最も下の行を採用するのは以前と同じ(名前の上に称号の
+    一部が写り込むことがあるため)。
+    """
+    boxes = [box for box in boxes if box[3].strip()]
+    if not boxes:
+        return None
+    lines: list[list[tuple[float, float, float, str, float]]] = []
+    for box in sorted(boxes, key=lambda b: (b[1] + b[2]) / 2):
+        center = (box[1] + box[2]) / 2
+        if lines and min(b[1] for b in lines[-1]) <= center <= max(b[2] for b in lines[-1]):
+            lines[-1].append(box)
+        else:
+            lines.append([box])
+    last = sorted(lines[-1], key=lambda b: b[0])
+    return " ".join(b[3].strip() for b in last), min(b[4] for b in last)
+
+
 def _read_name(frame: np.ndarray, roi: tuple[int, int, int, int]) -> Optional[tuple[str, float]]:
     """roiの領域からプレイヤー名を読み取る。
 
     プレイヤー名は任意の文字列のため、ラベルのような既知バリエーションでの
-    吸収はせず、OCR結果をそのまま返す(複数行検出された場合は最後の行を採用)。
+    吸収はせず、OCR結果をそのまま返す(複数行検出された場合は最後の行を採用し、
+    同じ行の文字列は左から順につなげる。_join_name_boxes参照)。
     """
-    lines = _read_panel_lines(frame, roi)
-    return (lines[-1][1], lines[-1][2]) if lines else None
+    return _join_name_boxes(_read_panel_boxes(frame, roi))
 
 
 def read_scorer_name(frame: np.ndarray) -> Optional[tuple[str, float]]:
