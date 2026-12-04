@@ -342,3 +342,31 @@ def test_name_ocr_accuracy(fixtures_dir):
         print(f"  誤読: {filename} {role} 期待={expected!r} 実際={actual!r}")
 
     assert accuracy >= 0.85, f"名前OCRの正答率が低すぎる: {correct}/{total}"
+
+
+# --- Issue #527: 空白入りの名前 ---------------------------------------------------
+# OCRの検出結果(左端x, 上端y, 下端y, 文字列, 信頼度)を合成して確かめる(fixture不要)
+
+
+def test_join_name_boxes_joins_words_on_same_line_left_to_right():
+    from nss_tracker.detection.goal import _join_name_boxes
+
+    boxes = [(133.0, 0.0, 42.0, "うしろ", 0.87), (1.0, 0.0, 42.0, "まえ", 0.84)]
+
+    assert _join_name_boxes(boxes) == ("まえ うしろ", 0.84)
+
+
+def test_join_name_boxes_uses_lowest_line_only():
+    from nss_tracker.detection.goal import _join_name_boxes
+
+    boxes = [(0.0, 0.0, 10.0, "称号", 0.99), (5.0, 14.0, 42.0, "なまえ", 0.9)]
+
+    assert _join_name_boxes(boxes) == ("なまえ", 0.9)
+
+
+def test_join_name_boxes_single_word_and_empty():
+    from nss_tracker.detection.goal import _join_name_boxes
+
+    assert _join_name_boxes([(3.0, 0.0, 42.0, "なまえ", 0.95)]) == ("なまえ", 0.95)
+    assert _join_name_boxes([(3.0, 0.0, 42.0, " ", 0.5)]) is None
+    assert _join_name_boxes([]) is None
