@@ -1136,12 +1136,18 @@ def _assign_private_room_for_new_match(conn: sqlite3.Connection, session_id: Opt
     同じ起動の中で最後に専用部屋の試合が入った部屋を使う。その起動にまだ部屋が無い
     場合と、新しい部屋の要求(/adminのボタン・ランクを賭けた試合の検知、
     private_room.py参照)が立っている場合は、新しい部屋を作る。
+
+    Issue #519: /adminで大会の部屋を選んでいれば、それに従う(_assign_tournament_room)。
+    普通の専用部屋は、大会の部屋を飛ばして最後に普通の専用部屋の試合が入った部屋を使う。
     """
+    selection = private_room.get_tournament_selection()
+    if selection is not None:
+        return _assign_tournament_room(conn, session_id, selection)
     start_new = private_room.consume_new_room_request()
     if not start_new:
         row = conn.execute(
-            "SELECT private_room_id FROM matches WHERE session_id IS ? AND private_room_id IS NOT NULL "
-            "ORDER BY id DESC LIMIT 1",
+            "SELECT m.private_room_id FROM matches m JOIN private_rooms r ON r.id = m.private_room_id "
+            "WHERE m.session_id IS ? AND r.tournament_id IS NULL ORDER BY m.id DESC LIMIT 1",
             (session_id,),
         ).fetchone()
         if row is not None:
@@ -1155,20 +1161,54 @@ def _assign_private_room_for_new_match(conn: sqlite3.Connection, session_id: Opt
     return room_id
 
 
+def _assign_tournament_room(
+    conn: sqlite3.Connection, session_id: Optional[int], selection: "private_room.TournamentSelection"
+) -> int:
+    """/adminで選んだ大会の部屋を返す。新しい部屋を選んでいれば作り、選択に書き戻す(Issue #519)。
+
+    時間の空き・アプリの再起動では部屋を分けない(起動をまたいでも同じ部屋に入れる)。
+    選んだ部屋が見つからない・別の大会や区分の部屋になっていた場合は、新しい部屋を作る。
+    """
+    if selection.room_id is not None:
+        row = conn.execute(
+            "SELECT id FROM private_rooms WHERE id = ? AND tournament_id = ? AND tournament_kind = ?",
+            (selection.room_id, selection.tournament_id, selection.kind),
+        ).fetchone()
+        if row is not None:
+            return row["id"]
+        logger.warning(
+            "選んでいた大会の部屋(private_rooms.id=%d)が見つからないため、新しい部屋として記録します",
+            selection.room_id,
+        )
+    room_id = _create_private_room(
+        conn, session_id, tournament_id=selection.tournament_id, tournament_kind=selection.kind
+    )
+    private_room.bind_tournament_room(room_id)
+    logger.info(
+        "大会(tournaments.id=%d)の%sの新しい部屋として記録を始めます: private_rooms.id=%d",
+        selection.tournament_id,
+        "本番" if selection.kind == "main" else "練習",
+        room_id,
+    )
+    return room_id
+
+
 def _find_private_room_to_join(conn: sqlite3.Connection, match_id: int) -> Optional[int]:
     """既存の試合を専用部屋に直したとき、入れる部屋を探す(Issue #506)。
 
     同じ起動の中で、直前の専用部屋の試合の部屋、無ければ直後の試合の部屋を使う。
     ただし試合の時刻がPRIVATE_ROOM_JOIN_MAX_GAP_MINUTES以上離れている部屋には入れない。
     入れる部屋が無ければNoneを返す(呼び出し元が新しい部屋を作る)。
+    Issue #519: 大会の部屋には自動で入れない(大会の部屋へは部屋のページで直す)。
     """
     target = conn.execute("SELECT session_id, detected_at FROM matches WHERE id = ?", (match_id,)).fetchone()
     target_at = _parse_detected_at(target["detected_at"])
     for comparison, order in (("<", "DESC"), (">", "ASC")):
         neighbor = conn.execute(
-            f"SELECT private_room_id, detected_at FROM matches "
-            f"WHERE session_id IS ? AND id {comparison} ? AND private_room_id IS NOT NULL "
-            f"ORDER BY id {order} LIMIT 1",
+            f"SELECT m.private_room_id, m.detected_at FROM matches m "
+            f"JOIN private_rooms r ON r.id = m.private_room_id "
+            f"WHERE m.session_id IS ? AND m.id {comparison} ? AND r.tournament_id IS NULL "
+            f"ORDER BY m.id {order} LIMIT 1",
             (target["session_id"], match_id),
         ).fetchone()
         if neighbor is None:

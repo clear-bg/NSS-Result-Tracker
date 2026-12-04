@@ -18,6 +18,13 @@
 直近試合結果ログ(`/overlay/match-log`、Issue #422)に野良の試合が出ないため。
 切り替えたことは`/admin`に表示するため時刻を覚えておき、専用部屋を選び直したら消す。
 
+Issue #519: 大会の練習・本番の部屋は、/adminで選んだ内容(大会・区分と、続きから入る
+既存の部屋か新しい部屋か)をここに持ち、保存時はそれに従う(`TournamentSelection`)。
+大会を選んでいる間は「新しい部屋を始める」要求を使わない(ランクを賭けた試合で立つ
+要求より大会の選択を優先する。野良へ自動で切り替えても選択は覚えておき、専用部屋を
+選び直したときは同じ部屋の続きが既定になる)。新しい部屋を選んでいた場合は、最初の
+試合で作った部屋を選択に書き戻し、以後はその部屋の続きとして記録する。
+
 `detection_pause.py`・`match_activity.py`と同じ「DBを経由しない一過性のインメモリ状態」
 パターンで、プロセス起動のたびにリセットされる(起動ごとに新しい部屋から始まるため、
 起動をまたいで持ち越す必要が無い)。書き込み(メインループ・uvicornのスレッドプール)と
@@ -26,6 +33,7 @@
 
 import logging
 import threading
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Optional
 
@@ -36,6 +44,18 @@ logger = logging.getLogger("nss_tracker.private_room")
 _lock = threading.Lock()
 _new_room_requested = False
 _auto_switched_at: Optional[datetime] = None
+
+
+@dataclass(frozen=True)
+class TournamentSelection:
+    """/adminで選んだ大会の部屋(Issue #519)。room_idがNoneなら次の試合で新しい部屋を作る。"""
+
+    tournament_id: int
+    kind: str  # 'practice' / 'main'
+    room_id: Optional[int] = None
+
+
+_tournament_selection: Optional[TournamentSelection] = None
 
 
 def request_new_room() -> bool:
@@ -93,3 +113,31 @@ def clear_auto_switch_notice() -> None:
     global _auto_switched_at
     with _lock:
         _auto_switched_at = None
+
+
+def get_tournament_selection() -> Optional[TournamentSelection]:
+    """/adminで選んだ大会の部屋。普通の専用部屋を選んでいればNone(Issue #519)。"""
+    with _lock:
+        return _tournament_selection
+
+
+def set_tournament_selection(selection: Optional[TournamentSelection]) -> None:
+    """大会の部屋の選択を変える。大会から普通の専用部屋に戻したときは新しい部屋の要求を立てる。
+
+    普通の専用部屋は「同じ起動の中で最後に普通の専用部屋の試合が入った部屋」に入るため、
+    大会の前に遊んでいた部屋へ戻ってしまわないようにする。
+    """
+    global _tournament_selection
+    with _lock:
+        previous = _tournament_selection
+        _tournament_selection = selection
+    if previous is not None and selection is None:
+        request_new_room()
+
+
+def bind_tournament_room(room_id: int) -> None:
+    """新しく作った大会の部屋を選択に書き戻す(以後はその部屋の続きとして記録する)。"""
+    global _tournament_selection
+    with _lock:
+        if _tournament_selection is not None and _tournament_selection.room_id is None:
+            _tournament_selection = replace(_tournament_selection, room_id=room_id)
