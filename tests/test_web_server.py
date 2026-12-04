@@ -5115,6 +5115,9 @@ def test_api_private_room_status(admin_client: TestClient, monkeypatch):
         "in_progress": True,
         "new_room_requested": True,
         "auto_switched_at": "23:04:05",
+        # Issue #519: 大会の部屋を選んでいないとき
+        "tournament_selected": False,
+        "tournament_label": None,
     }
 
 

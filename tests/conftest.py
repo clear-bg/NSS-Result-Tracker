@@ -47,6 +47,8 @@ def _reset_private_room_state(monkeypatch):
     """
     monkeypatch.setattr("nss_tracker.private_room._new_room_requested", False)
     monkeypatch.setattr("nss_tracker.private_room._auto_switched_at", None)
+    # Issue #519: /adminで選んだ大会の部屋
+    monkeypatch.setattr("nss_tracker.private_room._tournament_selection", None)
 
 
 def list_screenshot_fixtures(fixtures_dir: Path) -> list[Path]:
