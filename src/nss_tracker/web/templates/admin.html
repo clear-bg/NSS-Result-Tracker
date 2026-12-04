@@ -79,14 +79,43 @@
         {% if error_room_type %}
         <p class="admin-field-error">{{ error_room_type }}</p>
         {% endif %}
+        {# Issue #519: 専用部屋を選んだときだけ、普通の専用部屋/大会練習/大会本番と、大会・部屋を選ぶ。
+           選択肢の組み立て・既定の部屋は下のスクリプトが行う(大会・区分を選び直すたびに部屋の一覧が変わるため) #}
+        <div id="tournament-room-fields" class="admin-tournament-room" hidden>
+          <div class="admin-subfield">
+            <label for="room_mode">部屋の種類</label>
+            <select id="room_mode" name="room_mode">
+              <option value="normal" {% if not tournament_selection %}selected{% endif %}>普通の専用部屋</option>
+              <option value="practice" {% if tournament_selection and tournament_selection.kind == "practice" %}selected{% endif %}>大会練習</option>
+              <option value="main" {% if tournament_selection and tournament_selection.kind == "main" %}selected{% endif %}>大会本番</option>
+            </select>
+          </div>
+          <div class="admin-subfield" id="tournament-fields" hidden>
+            <label for="tournament_id">大会</label>
+            <select id="tournament_id" name="tournament_id">
+              {% for choice in tournament_choices %}
+              <option value="{{ choice.id }}" {% if tournament_selection and tournament_selection.tournament_id == choice.id %}selected{% endif %}>{{ choice.name }}</option>
+              {% endfor %}
+            </select>
+            <label for="tournament_room">部屋</label>
+            <select id="tournament_room" name="tournament_room"></select>
+            <p class="admin-private-room-hint" id="tournament-room-hint"></p>
+          </div>
+          <p class="admin-field-error" id="tournament-none" hidden>まだ終わっていない大会がありません。<a href="/tournaments" target="_blank" rel="noopener">大会</a>のページで登録してください。</p>
+          <input type="hidden" name="tournament_selection_rendered" value="{{ tournament_selection_value }}">
+          <script type="application/json" id="tournament-choices-data">{{ tournament_choices|tojson }}</script>
+          <script type="application/json" id="tournament-selection-data">{{ {"tournament_id": tournament_selection.tournament_id, "kind": tournament_selection.kind, "room_id": tournament_selection.room_id}|tojson if tournament_selection else "null" }}</script>
+        </div>
         {# Issue #506: 専用部屋の区切り。ボタンは設定フォームとは別のフォーム(下のnew-private-room-form)を
            送る。表示・ボタンの有効/無効は下のスクリプトが/api/private-room-statusのポーリングで書き換える #}
         <div id="private-room-status" class="admin-private-room"
              data-room-type="{{ private_room_status.room_type or '' }}"
              data-in-progress="{{ 'true' if private_room_status.in_progress else 'false' }}"
              data-new-room-requested="{{ 'true' if private_room_status.new_room_requested else 'false' }}"
-             data-auto-switched-at="{{ private_room_status.auto_switched_at or '' }}" hidden>
+             data-auto-switched-at="{{ private_room_status.auto_switched_at or '' }}"
+             data-tournament-label="{{ private_room_status.tournament_label or '' }}" hidden>
           <p id="private-room-auto-switched" class="admin-private-room-notice" hidden></p>
+          <p id="private-room-tournament" class="admin-private-room-hint" hidden></p>
           <div id="private-room-controls" hidden>
             <button type="submit" form="new-private-room-form" id="new-private-room-button" class="admin-new-private-room-button">新しい専用部屋を始める</button>
             <p id="private-room-hint" class="admin-private-room-hint"></p>
@@ -216,7 +245,11 @@
     } else {
       notice.hidden = true;
     }
-    controls.hidden = !isPrivate;
+    // Issue #519: 大会の部屋を選んでいる間は、操作ミスを避けるため「新しい専用部屋を始める」を出さない
+    var tournamentNotice = document.getElementById("private-room-tournament");
+    tournamentNotice.hidden = !(isPrivate && state.tournament_label);
+    tournamentNotice.textContent = state.tournament_label ? "記録先: " + state.tournament_label : "";
+    controls.hidden = !isPrivate || !!state.tournament_label;
     if (state.in_progress) {
       button.disabled = true;
       hint.textContent = "試合の処理中は押せません。";
@@ -227,7 +260,7 @@
       button.disabled = false;
       hint.textContent = "別の部屋へ移ったときに押してください。";
     }
-    box.hidden = notice.hidden && controls.hidden;
+    box.hidden = notice.hidden && controls.hidden && tournamentNotice.hidden;
   }
   function poll() {
     fetch("/api/private-room-status", { cache: "no-store" })
@@ -245,9 +278,81 @@
     room_type: box.getAttribute("data-room-type"),
     in_progress: box.getAttribute("data-in-progress") === "true",
     new_room_requested: box.getAttribute("data-new-room-requested") === "true",
-    auto_switched_at: box.getAttribute("data-auto-switched-at") || null
+    auto_switched_at: box.getAttribute("data-auto-switched-at") || null,
+    tournament_label: box.getAttribute("data-tournament-label") || null
   });
   window.setInterval(poll, POLL_INTERVAL_MS);
+})();
+
+// Issue #519: 専用部屋を選んだときの部屋の種類・大会・部屋の選択欄。大会・区分を選び直したら
+// その大会・区分の部屋を並べ直し、既定の部屋(今の選択、無ければ最新の部屋が今日なら続き)を選ぶ
+(function () {
+  var fields = document.getElementById("tournament-room-fields");
+  if (!fields) {
+    return;
+  }
+  var roomType = document.getElementById("room_type");
+  var mode = document.getElementById("room_mode");
+  var tournamentFields = document.getElementById("tournament-fields");
+  var tournament = document.getElementById("tournament_id");
+  var room = document.getElementById("tournament_room");
+  var hint = document.getElementById("tournament-room-hint");
+  var none = document.getElementById("tournament-none");
+  var choices = JSON.parse(document.getElementById("tournament-choices-data").textContent);
+  var current = JSON.parse(document.getElementById("tournament-selection-data").textContent);
+  function findChoice(id) {
+    for (var i = 0; i < choices.length; i++) {
+      if (String(choices[i].id) === String(id)) {
+        return choices[i];
+      }
+    }
+    return null;
+  }
+  function fillRooms() {
+    var choice = findChoice(tournament.value);
+    var kind = mode.value;
+    room.innerHTML = "";
+    var newOption = document.createElement("option");
+    newOption.value = "new";
+    newOption.textContent = "新しい部屋";
+    room.appendChild(newOption);
+    if (!choice) {
+      return;
+    }
+    var info = choice.rooms[kind];
+    info.rooms.forEach(function (item) {
+      var option = document.createElement("option");
+      option.value = String(item.id);
+      option.textContent = "続き: " + item.label;
+      room.appendChild(option);
+    });
+    var selected = info.default_room;
+    if (current && String(current.tournament_id) === String(choice.id) && current.kind === kind) {
+      selected = current.room_id === null ? "new" : String(current.room_id);
+    }
+    room.value = selected;
+    if (room.value !== selected) {
+      room.value = "new";
+    }
+  }
+  function updateHint() {
+    hint.textContent = room.value === "new"
+      ? "次に記録する専用部屋の試合から、新しい部屋として記録します。"
+      : "選んだ部屋の続きとして記録します。";
+  }
+  function render() {
+    fields.hidden = roomType.value !== "private";
+    var isTournament = mode.value !== "normal";
+    tournamentFields.hidden = !isTournament || choices.length === 0;
+    none.hidden = !isTournament || choices.length > 0;
+  }
+  roomType.addEventListener("change", render);
+  mode.addEventListener("change", function () { fillRooms(); updateHint(); render(); });
+  tournament.addEventListener("change", function () { fillRooms(); updateHint(); });
+  room.addEventListener("change", updateHint);
+  fillRooms();
+  updateHint();
+  render();
 })();
 
 // Issue #505: 配信ウィジェットのリンクの開閉状態を記憶する(「その他の設定」と同じ理由・同じ方式)
