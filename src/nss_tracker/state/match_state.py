@@ -1136,6 +1136,9 @@ class MatchResult:
     # Issue #529: VS画面を確定した時刻(JST)。部屋の開始時刻の表示に使う。VS画面を
     # 見逃した試合ではNone
     vs_detected_at: Optional[datetime] = None
+    # Issue #525: 専用部屋でVS画面を確定したときのフレーム(スクリーンショットとして残すため)。
+    # 野良の試合・VS画面を見逃した試合ではNone
+    vs_frame: Optional[np.ndarray] = field(default=None, repr=False)
 
 
 class MatchStateMachine:
@@ -1267,6 +1270,7 @@ class MatchStateMachine:
         self._pending_vs_mine_names: list[Optional[str]] = []
         self._pending_vs_opponent_names: list[Optional[str]] = []
         self._pending_vs_detected_at: Optional[datetime] = None
+        self._pending_vs_frame: Optional[np.ndarray] = None
         # Issue #145: VS画面確定を検知した直後の1フレームだけpop_vs_screen_event()が
         # 返す値。取得されると(popされると)Noneに戻る「取得したら消費される」設計
         self._vs_screen_event: Optional[VsScreenEvent] = None
@@ -1644,6 +1648,8 @@ class MatchStateMachine:
             # _rank_ocr_executor(本番はProcessPoolExecutor)へ投げる
             self._vs_ocr_match_no = self._session_match_no
             self._pending_vs_detected_at = now_jst()
+            # Issue #525: 専用部屋ではVS画面のフレームを残す(残すかどうかは保存時に決める)
+            self._pending_vs_frame = frame if get_room_type() == "private" else None
             # Issue #529: 名前タグは専用部屋(大会の部屋を含む)のときだけ読む
             self._vs_ocr_future = self._rank_ocr_executor.submit(
                 _run_vs_screen_ocr, frame, get_room_type() == "private"
@@ -2473,6 +2479,7 @@ class MatchStateMachine:
             vs_mine_names=self._pending_vs_mine_names,
             vs_opponent_names=self._pending_vs_opponent_names,
             vs_detected_at=self._pending_vs_detected_at,
+            vs_frame=self._pending_vs_frame,
         )
 
     def _reset_match_state(self) -> None:
@@ -2496,6 +2503,7 @@ class MatchStateMachine:
         self._pending_vs_mine_names = []
         self._pending_vs_opponent_names = []
         self._pending_vs_detected_at = None
+        self._pending_vs_frame = None
         self._vs_screen_debounce.reset()
         self._vs_recorded_this_match = False
         self._vs_confirmed_this_match = False

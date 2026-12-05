@@ -209,6 +209,7 @@ from nss_tracker import (
     shutdown_request,
     startup_gate,
     virtual_camera_status,
+    vs_screenshots,
     youtube_chat,
 )
 from nss_tracker.config import (
@@ -2181,6 +2182,7 @@ def _private_room_summary(row: sqlite3.Row) -> dict:
         "title": row["title"],
         "host_name": row["host_name"],
         "stage_name": row["stage_name"],  # Issue #518: 大会の本番の部屋の段階名
+        "thumbnail": row["thumbnail"],  # Issue #525: 部屋の最初の試合のVS画面
         **_private_room_counts_text(counts),
     }
 
@@ -2378,6 +2380,7 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
     goal_counts: dict[int, int] = {}
     for goal in goal_rows:
         goal_counts[goal["match_id"]] = goal_counts.get(goal["match_id"], 0) + 1
+    is_tournament_main = row["tournament_id"] is not None and row["tournament_kind"] == "main"
     matches = []
     goals_for = goals_against = 0
     scored_match_count = 0
@@ -2403,6 +2406,8 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
                 "side_entries": match_side_entries.get(match["id"]),
                 "fix": fix_forms.get(match["id"]),
                 "lineup_mismatch": bool(lineup and lineup["mismatches"].get(match["id"])),
+                # Issue #525: 試合ごとのVS画面は大会本番の部屋だけ出す
+                "vs_screenshot": match["vs_screenshot"] if is_tournament_main else None,
             }
         )
     room = _private_room_summary(row)
@@ -3433,6 +3438,8 @@ def create_app(db_path: Path) -> FastAPI:
         """
         conn = _connect(db_path)
         try:
+            # Issue #525: VS画面のスクリーンショットも消す(ファイルの削除はクリップと同じくここで行う)
+            screenshot = conn.execute("SELECT vs_screenshot FROM matches WHERE id = ?", (match_id,)).fetchone()
             delete_match(conn, match_id)
         except ValueError as exc:
             _logger.warning("健全性チェック(/health-check)からの試合削除が拒否されました: %s", exc)
@@ -3441,6 +3448,8 @@ def create_app(db_path: Path) -> FastAPI:
             conn.close()
         for clips_dir in (DEFAULT_CLIPS_DIR, GAUGE_CLIPS_DIR):
             (clips_dir / f"{match_id}.mp4").unlink(missing_ok=True)
+        if screenshot is not None:
+            vs_screenshots.delete(screenshot[0])
         _logger.info("健全性チェック(/health-check)から試合を削除しました: match_id=%d", match_id)
         return RedirectResponse("/health-check?status=match-deleted", status_code=303)
 
@@ -3483,6 +3492,14 @@ def create_app(db_path: Path) -> FastAPI:
         if not clip_path.is_file():
             raise HTTPException(status_code=404, detail="クリップが見つかりません")
         return FileResponse(clip_path, media_type="video/mp4")
+
+    @app.get("/vs-screenshots/{name}")
+    def vs_screenshot_file(name: str):
+        """専用部屋・大会のVS画面のスクリーンショット(Issue #525)。"""
+        path = vs_screenshots.path_for(name)
+        if path is None:
+            raise HTTPException(status_code=404, detail="VS画面が見つかりません")
+        return FileResponse(path, media_type="image/jpeg")
 
     @app.get("/rank-entry/gauge-clips/{match_id}.mp4")
     def rank_entry_gauge_clip_file(match_id: int):

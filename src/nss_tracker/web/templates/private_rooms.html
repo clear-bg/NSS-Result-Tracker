@@ -18,13 +18,14 @@
   <span>勝率 <b>{{ totals.win_rate }}</b></span>
 </div>
 <div class="pr-table">
-  <div class="pr-table-inner">
+  <div class="pr-table-inner pr-table-with-thumb">
     <div class="pr-row pr-room-row pr-head">
-      <span>開始</span><span>タイトル</span><span>主催者</span>
+      <span></span><span>開始</span><span>タイトル</span><span>主催者</span>
       <span class="pr-num">試合数</span><span class="pr-num">勝-分-負</span><span class="pr-num">勝率</span>
     </div>
     {% for room in rooms %}
     <a class="pr-row pr-room-row pr-link" href="/private-rooms/{{ room.id }}">
+      {% include "_vs_thumb.html" %}
       <span class="pr-num-font">{{ room.started_at }}</span>
       {% if room.title %}<span class="pr-title">{{ room.title }}</span>{% else %}<span class="pr-muted">（未設定）</span>{% endif %}
       <span class="pr-host">{{ room.host_name or "" }}</span>
@@ -35,7 +36,7 @@
     {% endfor %}
   </div>
 </div>
-<p class="pr-note">行をクリックすると、その部屋のページを開きます。開始は、入力した時刻が無ければ最初の試合の記録時刻です。</p>
+<p class="pr-note">行をクリックすると、その部屋のページを開きます。左の画像は部屋の最初の試合のVS画面です。開始は、入力した時刻が無ければ最初の試合の記録時刻です。</p>
 {% else %}
 <p class="pr-note">専用部屋の記録はまだありません。</p>
 {% endif %}

@@ -352,9 +352,9 @@
 }
 
 .tn-main-room-row {
-    grid-template-columns: 170px 110px minmax(0, 1fr) 64px 84px 56px;
+    grid-template-columns: 112px 170px 110px minmax(0, 1fr) 64px 84px 56px;
 }
 
 .tn-room-row {
-    grid-template-columns: 170px minmax(0, 1fr) 64px 84px 56px;
+    grid-template-columns: 112px 170px minmax(0, 1fr) 64px 84px 56px;
 }
