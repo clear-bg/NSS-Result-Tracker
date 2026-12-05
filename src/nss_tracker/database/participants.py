@@ -25,7 +25,21 @@
 
 **割り当て直し**: 部屋のメンバー・対戦の組み合わせを変えたら、その部屋の試合の**まだ誰か
 決まっていない出場者だけ**を割り当て直す(reassign_room)。決まっている出場者(自動で
-決めた人を含む)は上書きしない。
+決めた人を含む)と、手で「未確定」にした出場者(source='manual'でplayer_idがNULL)は
+上書きしない。
+
+**得点・アシストの結び付け(Issue #530)**: goalsテーブルに得点者・アシスト者のプレイヤー
+(`scorer_player_id`/`assist_player_id`)と結び付け方(`scorer_link_source`/
+`assist_link_source`、`ocr`/`manual`)を足す(列の追加はこのモジュールのensure_schemaが行う)。
+候補はその試合の出場者のうち割り当て済みの人(陣営ごと、VS画面で読んだ名前も照らし合わせる
+名前に足す)。名前を読んでいない試合は、部屋の出場者の候補(candidates_for_room)を使う。
+結び付け直し(link_room_goals)は出場者と同じく、まだ結び付いていない名前だけを対象にする。
+オウンゴール(scorer_name=「オウンゴール」)の得点者は結び付けない。
+
+**手で直す(Issue #530)**: 部屋のページから、試合ごとに出場者8人と得点・アシストを直す
+(update_match_links)ほか、読み取りで決まらなかった名前を読んだ名前ごとにまとめて直す
+(resolve_room_name)。直すときに、読んだ名前を選んだ人のOCR由来のエイリアスとして登録できる
+(呼び出し元がplayers.add_aliasで行う)。
 
 スキーマの作成はdb.connect()がensure_schema()を呼んで行う。このモジュールはdb.pyを
 importしない(循環importを避けるため)。
@@ -81,9 +95,27 @@ CREATE TABLE IF NOT EXISTS private_room_side_entries (
 """
 
 
+# オウンゴールの得点者名(db.save_goalが書き込む固定文字列)。結び付けず、得点ランキングにも数えない
+OWN_GOAL_SCORER_NAME = "オウンゴール"
+
+LINK_ROLES = ("scorer", "assist")
+
+
 def ensure_schema(conn: sqlite3.Connection) -> None:
-    """出場者のテーブルが無ければ作る(db.connect()から呼ばれる)。"""
+    """出場者のテーブルが無ければ作る(db.connect()から呼ばれる)。
+
+    Issue #530: goalsテーブル(db.pyが作る)に得点者・アシスト者の結び付けの列を足す。
+    """
     conn.executescript(_SCHEMA)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(goals)").fetchall()}
+    if columns and "scorer_player_id" not in columns:
+        logger.info("goalsテーブルに得点者・アシスト者の結び付けの列を追加しています")
+        for role in LINK_ROLES:
+            conn.execute(f"ALTER TABLE goals ADD COLUMN {role}_player_id INTEGER REFERENCES players(id)")
+            conn.execute(
+                f"ALTER TABLE goals ADD COLUMN {role}_link_source TEXT "
+                f"CHECK ({role}_link_source IS NULL OR {role}_link_source IN ('ocr', 'manual'))"
+            )
     conn.commit()
 
 
@@ -253,7 +285,7 @@ def assign_match(conn: sqlite3.Connection, match_id: int) -> list[Assignment]:
     """試合のまだ誰か決まっていない出場者を候補へ割り当てる。割り当ての結果を返す
     (決まっている出場者は含めない)。"""
     rows = conn.execute(
-        "SELECT side, slot, read_name, player_id FROM match_participants WHERE match_id = ? ORDER BY side, slot",
+        "SELECT side, slot, read_name, player_id, source FROM match_participants WHERE match_id = ? ORDER BY side, slot",
         (match_id,),
     ).fetchall()
     if not rows:
@@ -265,7 +297,8 @@ def assign_match(conn: sqlite3.Connection, match_id: int) -> list[Assignment]:
         side: [candidate for candidate in side_candidates if candidate.player_id not in taken]
         for side, side_candidates in candidates.items()
     }
-    tags = [Tag(row[0], row[1], row[2]) for row in rows if row[3] is None]
+    # 手で「未確定」にした出場者(source='manual')は割り当て直さない
+    tags = [Tag(row[0], row[1], row[2]) for row in rows if row[3] is None and row[4] is None]
     assignments = participant_rules.assign(tags, candidates)
     now = now_jst().isoformat()
     with conn:
@@ -274,7 +307,7 @@ def assign_match(conn: sqlite3.Connection, match_id: int) -> list[Assignment]:
                 continue
             conn.execute(
                 "UPDATE match_participants SET player_id = ?, source = 'ocr', updated_at = ? "
-                "WHERE match_id = ? AND side = ? AND slot = ? AND player_id IS NULL",
+                "WHERE match_id = ? AND side = ? AND slot = ? AND player_id IS NULL AND source IS NULL",
                 (assignment.player_id, now, match_id, assignment.side, assignment.slot),
             )
     refresh_match_side_entries(conn, match_id)
@@ -301,7 +334,8 @@ def refresh_match_side_entries(conn: sqlite3.Connection, match_id: int) -> None:
 
 
 def reassign_room(conn: sqlite3.Connection, room_id: int) -> int:
-    """部屋の試合のまだ誰か決まっていない出場者を割り当て直す。新しく決まった人数を返す。"""
+    """部屋の試合のまだ誰か決まっていない出場者を割り当て直し、得点・アシストも結び付け直す
+    (Issue #530)。新しく決まった出場者の人数を返す。"""
     match_ids = [
         row[0]
         for row in conn.execute(
@@ -320,6 +354,7 @@ def reassign_room(conn: sqlite3.Connection, room_id: int) -> int:
             len(match_ids),
             assigned,
         )
+    link_room_goals(conn, room_id)
     return assigned
 
 
@@ -352,6 +387,310 @@ def fetch_room_side_entry_names(conn: sqlite3.Connection, room_id: int) -> dict[
         sides = result.setdefault(row[0], {side: [] for side in SIDES})
         sides[row[1]].append(labels.get(row[2], "（名前未設定）"))
     return result
+
+
+# ---------------------------------------------------------------------------
+# 得点・アシストの結び付け(Issue #530)
+# ---------------------------------------------------------------------------
+
+
+def goal_candidates(conn: sqlite3.Connection, match_id: int) -> dict[str, list[Candidate]]:
+    """ゴールの結び付けの候補(モジュールdocstring参照)。"""
+    room = conn.execute("SELECT private_room_id FROM matches WHERE id = ?", (match_id,)).fetchone()
+    room_id = room[0] if room is not None else None
+    room_candidates = candidates_for_room(conn, room_id)
+    rows = conn.execute(
+        "SELECT side, read_name, player_id FROM match_participants WHERE match_id = ? AND player_id IS NOT NULL "
+        "ORDER BY side, slot",
+        (match_id,),
+    ).fetchall()
+    if not rows:
+        return room_candidates
+    known = {candidate.player_id: candidate for side in room_candidates.values() for candidate in side}
+    names = _player_names(conn, {row[2] for row in rows if row[2] not in known})
+    result: dict[str, list[Candidate]] = {side: [] for side in SIDES}
+    for side, read_name, player_id in rows:
+        base = known[player_id].names if player_id in known else tuple(names.get(player_id, []))
+        extra = (read_name,) if read_name else ()
+        result[side].append(Candidate(player_id, tuple(dict.fromkeys(base + extra))))
+    return result
+
+
+def link_match_goals(conn: sqlite3.Connection, match_id: int) -> int:
+    """試合のゴールのまだ結び付いていない得点者・アシスト者を結び付ける。新しく結び付いた数を返す。
+
+    手で直したもの(link_sourceが'manual')は、プレイヤーが空でも上書きしない。
+    """
+    goals = conn.execute(
+        "SELECT id, scorer_name, assist_name, scorer_player_id, assist_player_id, "
+        "scorer_link_source, assist_link_source FROM goals WHERE match_id = ? ORDER BY id",
+        (match_id,),
+    ).fetchall()
+    pending = [
+        goal
+        for goal in goals
+        if (goal[3] is None and goal[5] is None and goal[1] and goal[1] != OWN_GOAL_SCORER_NAME)
+        or (goal[4] is None and goal[6] is None and goal[2])
+    ]
+    if not pending:
+        return 0
+    candidates = goal_candidates(conn, match_id)
+    linked = 0
+    now = now_jst().isoformat()
+    with conn:
+        for goal_id, scorer_name, assist_name, scorer_id, assist_id, scorer_source, assist_source in pending:
+            scorer_open = scorer_id is None and scorer_source is None and scorer_name != OWN_GOAL_SCORER_NAME
+            if scorer_open:
+                scorer_id = participant_rules.link_scorer(scorer_name, candidates)
+                if scorer_id is not None:
+                    conn.execute(
+                        "UPDATE goals SET scorer_player_id = ?, scorer_link_source = 'ocr', updated_at = ? WHERE id = ?",
+                        (scorer_id, now, goal_id),
+                    )
+                    linked += 1
+            if assist_id is None and assist_source is None and assist_name:
+                new_assist = participant_rules.link_assist(assist_name, candidates, scorer_id)
+                if new_assist is not None:
+                    conn.execute(
+                        "UPDATE goals SET assist_player_id = ?, assist_link_source = 'ocr', updated_at = ? WHERE id = ?",
+                        (new_assist, now, goal_id),
+                    )
+                    linked += 1
+    return linked
+
+
+def link_room_goals(conn: sqlite3.Connection, room_id: int) -> int:
+    """部屋の試合のゴールのまだ結び付いていない得点者・アシスト者を結び付け直す。"""
+    match_ids = [
+        row[0]
+        for row in conn.execute(
+            "SELECT DISTINCT g.match_id FROM goals g JOIN matches m ON m.id = g.match_id "
+            "WHERE m.private_room_id = ? ORDER BY g.match_id",
+            (room_id,),
+        )
+    ]
+    linked = sum(link_match_goals(conn, match_id) for match_id in match_ids)
+    if linked:
+        logger.info("専用部屋(private_rooms.id=%d)の得点・アシストを結び付け直しました: %d件", room_id, linked)
+    return linked
+
+
+def fetch_room_goals(conn: sqlite3.Connection, room_id: int) -> list[sqlite3.Row]:
+    """部屋の記録対象の試合のゴール(結び付いたプレイヤーの名前つき)を記録順に返す。"""
+    return conn.execute(
+        "SELECT g.*, sp.name AS scorer_player_name, ap.name AS assist_player_name "
+        "FROM goals g JOIN matches m ON m.id = g.match_id "
+        "LEFT JOIN players sp ON sp.id = g.scorer_player_id "
+        "LEFT JOIN players ap ON ap.id = g.assist_player_id "
+        "WHERE m.private_room_id = ? AND m.excluded = 0 ORDER BY g.id",
+        (room_id,),
+    ).fetchall()
+
+
+class LinkInputError(ValueError):
+    """手で直した内容に誤りがある(同じ人が1試合に2か所等)。"""
+
+
+def update_match_links(
+    conn: sqlite3.Connection,
+    match_id: int,
+    participants: dict[tuple[str, int], Optional[int]],
+    goals: dict[int, tuple[Optional[int], Optional[int]]],
+) -> None:
+    """試合の出場者と得点・アシストを手で直す(コミットまで行う)。
+
+    participantsは(陣営, スロット)→プレイヤー(未確定ならNone)、goalsはゴールのid→
+    (得点者, アシスト者)。値が今と変わったものだけをsource='manual'で書き込む(変えていない
+    自動の割り当てはocrのまま残す)。同じ人を1試合の2か所に入れるとLinkInputError。
+    """
+    current = {
+        (row[0], row[1]): (row[2], row[3])
+        for row in conn.execute(
+            "SELECT side, slot, player_id, source FROM match_participants WHERE match_id = ?", (match_id,)
+        )
+    }
+    # 送られてこなかった出場者は今の値のまま。直した後の8人で同じ人が重なっていないかを見る
+    final = {key: participants.get(key, value[0]) for key, value in current.items()}
+    chosen = [player_id for player_id in final.values() if player_id is not None]
+    if len(chosen) != len(set(chosen)):
+        raise LinkInputError("同じプレイヤーを1つの試合の出場者に2回入れることはできません。")
+    goal_rows = {
+        row[0]: row
+        for row in conn.execute(
+            "SELECT id, scorer_player_id, assist_player_id FROM goals WHERE match_id = ?", (match_id,)
+        )
+    }
+    for goal_id, (scorer_id, assist_id) in goals.items():
+        if goal_id in goal_rows and scorer_id is not None and scorer_id == assist_id:
+            raise LinkInputError("得点者とアシスト者に同じプレイヤーは選べません。")
+    now = now_jst().isoformat()
+    changed = 0
+    with conn:
+        for key, player_id in participants.items():
+            if key not in current or current[key][0] == player_id:
+                continue
+            conn.execute(
+                "UPDATE match_participants SET player_id = ?, source = 'manual', updated_at = ? "
+                "WHERE match_id = ? AND side = ? AND slot = ?",
+                (player_id, now, match_id, key[0], key[1]),
+            )
+            changed += 1
+        for goal_id, (scorer_id, assist_id) in goals.items():
+            row = goal_rows.get(goal_id)
+            if row is None:
+                continue
+            for role, old, new in (("scorer", row[1], scorer_id), ("assist", row[2], assist_id)):
+                if old == new:
+                    continue
+                conn.execute(
+                    f"UPDATE goals SET {role}_player_id = ?, {role}_link_source = 'manual', updated_at = ? "
+                    "WHERE id = ?",
+                    (new, now, goal_id),
+                )
+                changed += 1
+    refresh_match_side_entries(conn, match_id)
+    link_match_goals(conn, match_id)
+    logger.info("試合(matches.id=%d)の出場者・得点・アシストを手で直しました: %d か所", match_id, changed)
+
+
+def fetch_room_unresolved_names(conn: sqlite3.Connection, room_id: int) -> list[dict]:
+    """部屋の読み取りで決まらなかった名前を、読んだ名前(照合キー)ごとにまとめる。
+
+    出場者(陣営ごとの試合数)・得点・アシストの件数を数える。オウンゴール・記録対象外の試合は除く。
+    並びは最初に出てきた順。
+    """
+    groups: dict[str, dict] = {}
+
+    def _group(name: str) -> Optional[dict]:
+        key = participant_rules.match_key(name)
+        if not key:
+            return None
+        if key not in groups:
+            groups[key] = {
+                "key": key,
+                "name": name,
+                "matches": {side: set() for side in SIDES},
+                "goals": 0,
+                "assists": 0,
+            }
+        return groups[key]
+
+    for row in conn.execute(
+        "SELECT p.match_id, p.side, p.read_name FROM match_participants p JOIN matches m ON m.id = p.match_id "
+        "WHERE m.private_room_id = ? AND m.excluded = 0 AND p.player_id IS NULL AND p.read_name IS NOT NULL "
+        "ORDER BY p.match_id, p.side = 'opponent', p.slot",
+        (room_id,),
+    ):
+        group = _group(row[2])
+        if group is not None:
+            group["matches"][row[1]].add(row[0])
+    for row in conn.execute(
+        "SELECT g.scorer_name, g.scorer_player_id, g.assist_name, g.assist_player_id FROM goals g "
+        "JOIN matches m ON m.id = g.match_id WHERE m.private_room_id = ? AND m.excluded = 0 ORDER BY g.id",
+        (room_id,),
+    ):
+        if row[0] and row[1] is None and row[0] != OWN_GOAL_SCORER_NAME:
+            group = _group(row[0])
+            if group is not None:
+                group["goals"] += 1
+        if row[2] and row[3] is None:
+            group = _group(row[2])
+            if group is not None:
+                group["assists"] += 1
+    return [
+        {
+            "key": group["key"],
+            "name": group["name"],
+            "mine_matches": len(group["matches"]["mine"]),
+            "opponent_matches": len(group["matches"]["opponent"]),
+            "goals": group["goals"],
+            "assists": group["assists"],
+        }
+        for group in groups.values()
+    ]
+
+
+def resolve_room_name(conn: sqlite3.Connection, room_id: int, key: str, player_id: int) -> int:
+    """部屋の読み取りで決まらなかった名前(照合キー)を、まとめてプレイヤーに結び付ける(コミットまで行う)。
+
+    同じ試合で既にその人が別の出場者に入っている場合、その試合の出場者には入れない。
+    直したか所の数を返す。
+    """
+    now = now_jst().isoformat()
+    changed = 0
+    touched_matches: set[int] = set()
+    with conn:
+        rows = conn.execute(
+            "SELECT p.id, p.match_id, p.read_name FROM match_participants p JOIN matches m ON m.id = p.match_id "
+            "WHERE m.private_room_id = ? AND m.excluded = 0 AND p.player_id IS NULL AND p.read_name IS NOT NULL "
+            "ORDER BY p.match_id, p.side = 'opponent', p.slot",
+            (room_id,),
+        ).fetchall()
+        for row_id, match_id, read_name in rows:
+            if participant_rules.match_key(read_name) != key:
+                continue
+            taken = conn.execute(
+                "SELECT 1 FROM match_participants WHERE match_id = ? AND player_id = ?", (match_id, player_id)
+            ).fetchone()
+            if taken is not None:
+                logger.warning(
+                    "読んだ名前「%s」をプレイヤー(players.id=%d)に結び付けませんでした: 試合(matches.id=%d)に既にいます",
+                    read_name,
+                    player_id,
+                    match_id,
+                )
+                continue
+            conn.execute(
+                "UPDATE match_participants SET player_id = ?, source = 'manual', updated_at = ? WHERE id = ?",
+                (player_id, now, row_id),
+            )
+            touched_matches.add(match_id)
+            changed += 1
+        goals = conn.execute(
+            "SELECT g.id, g.match_id, g.scorer_name, g.scorer_player_id, g.assist_name, g.assist_player_id "
+            "FROM goals g JOIN matches m ON m.id = g.match_id WHERE m.private_room_id = ? AND m.excluded = 0",
+            (room_id,),
+        ).fetchall()
+        for goal_id, match_id, scorer_name, scorer_id, assist_name, assist_id in goals:
+            if (
+                scorer_name
+                and scorer_id is None
+                and scorer_name != OWN_GOAL_SCORER_NAME
+                and participant_rules.match_key(scorer_name) == key
+                and assist_id != player_id
+            ):
+                conn.execute(
+                    "UPDATE goals SET scorer_player_id = ?, scorer_link_source = 'manual', updated_at = ? WHERE id = ?",
+                    (player_id, now, goal_id),
+                )
+                touched_matches.add(match_id)
+                changed += 1
+            if (
+                assist_name
+                and assist_id is None
+                and participant_rules.match_key(assist_name) == key
+                and scorer_id != player_id
+            ):
+                conn.execute(
+                    "UPDATE goals SET assist_player_id = ?, assist_link_source = 'manual', updated_at = ? WHERE id = ?",
+                    (player_id, now, goal_id),
+                )
+                touched_matches.add(match_id)
+                changed += 1
+    for match_id in sorted(touched_matches):
+        refresh_match_side_entries(conn, match_id)
+    logger.info(
+        "専用部屋(private_rooms.id=%d)の読み取りで決まらなかった名前をプレイヤー(players.id=%d)に結び付けました: %d か所",
+        room_id,
+        player_id,
+        changed,
+    )
+    return changed
+
+
+def fetch_match_goals(conn: sqlite3.Connection, match_id: int) -> list[sqlite3.Row]:
+    """試合のゴール(結び付けつき)を記録順に返す。"""
+    return conn.execute("SELECT * FROM goals WHERE match_id = ? ORDER BY id", (match_id,)).fetchall()
 
 
 def delete_for_match(conn: sqlite3.Connection, match_id: int) -> None:

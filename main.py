@@ -291,9 +291,19 @@ def _record_match_result(conn: sqlite3.Connection, session_id: Optional[int], re
             f"{result.score[0]}-{result.score[1]}" if result.score is not None else "未読",
             "(「試合終了」を見ないまま中断した試合)" if result.interrupted else "",
         )
+    # Issue #530: 専用部屋の試合は、許可リストに関わらずすべてのゴールを保存する
+    # (部屋の得点ランキング・プレイヤーへの結び付けに使うため)
+    room_row = conn.execute("SELECT room_type FROM matches WHERE id = ?", (match_id,)).fetchone()
+    is_private = room_row is not None and room_row["room_type"] == "private"
     for goal in result.goals:
         goal_id = db.save_goal(
-            conn, match_id, goal.scorer_name, goal.assist_name, goal.detected_at, is_own_goal=goal.is_own_goal
+            conn,
+            match_id,
+            goal.scorer_name,
+            goal.assist_name,
+            goal.detected_at,
+            is_own_goal=goal.is_own_goal,
+            record_all=is_private,
         )
         if goal_id is not None:
             logger.info(
@@ -330,6 +340,8 @@ def _record_match_result(conn: sqlite3.Connection, session_id: Optional[int], re
 
     if result.vs_mine_names or result.vs_opponent_names:
         _record_participants(conn, match_id, result)
+    if is_private:
+        _link_goals(conn, match_id, result)
 
     return match_id
 
@@ -374,6 +386,26 @@ def _record_participants(conn: sqlite3.Connection, match_id: int, result: MatchR
         _describe("mine"),
         _describe("opponent"),
     )
+
+
+def _link_goals(conn: sqlite3.Connection, match_id: int, result: MatchResult) -> None:
+    """Issue #530: 専用部屋の試合のゴールの得点者・アシスト者をプレイヤーに結び付け、ログに出す。"""
+    participant_db.link_match_goals(conn, match_id)
+    names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM players")}
+
+    def _describe(read: Optional[str], player_id: Optional[int]) -> str:
+        if not read:
+            return "-"
+        return f"{read}→{names.get(player_id, player_id)}" if player_id is not None else f"{read}→未確定"
+
+    for goal in participant_db.fetch_match_goals(conn, match_id):
+        logger.info(
+            "%d試合目 ゴールを結び付けました: goal_id=%d scorer=%s assist=%s",
+            result.session_match_no,
+            goal["id"],
+            _describe(goal["scorer_name"], goal["scorer_player_id"]),
+            _describe(goal["assist_name"], goal["assist_player_id"]),
+        )
 
 
 def _record_vs_screen_event(conn: sqlite3.Connection, session_id: Optional[int], event: VsScreenEvent) -> None:

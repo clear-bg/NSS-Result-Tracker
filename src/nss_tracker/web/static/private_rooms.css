@@ -83,7 +83,7 @@ h1 {
 }
 
 .pr-match-row {
-    grid-template-columns: 48px 96px 80px 70px minmax(0, 1fr) auto;
+    grid-template-columns: 48px 96px 80px 70px minmax(0, 1fr) auto auto;
     padding: 8px 14px;
 }
 
@@ -769,4 +769,136 @@ h1 {
 
 .rs-summary dd {
     margin: 0;
+}
+
+/* Issue #530: 読み取りで決まらなかった名前(まとめて直す)と、試合ごとに直す欄 */
+.pl-unresolved {
+    padding: 12px 14px;
+    border: 1px solid #f0c48a;
+    border-radius: 6px;
+    background: #fff8ef;
+}
+
+.pl-unresolved-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    align-items: baseline;
+    margin-bottom: 8px;
+}
+
+.pl-unresolved-head h2 {
+    margin: 0;
+}
+
+.pl-unresolved-table {
+    background: #fff;
+}
+
+.pl-unresolved-row {
+    grid-template-columns: 110px minmax(0, 1fr) 170px 150px;
+    align-items: center;
+}
+
+.pl-read-name {
+    color: #b35c00;
+    font-weight: bold;
+}
+
+.pl-alias {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    font-size: 12px;
+    color: #555;
+}
+
+.pl-submit {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 10px;
+    margin-top: 8px;
+}
+
+.pl-fix-toggle {
+    font-size: 12px;
+    padding: 2px 10px;
+    border: 1px solid #1a73e8;
+    border-radius: 4px;
+    background: #fff;
+    color: #1a73e8;
+    cursor: pointer;
+}
+
+.pl-fix {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 14px 14px;
+    background: #f3f7fe;
+    border-bottom: 1px solid #e3e6ea;
+    font-size: 13px;
+}
+
+.pl-fix[hidden] {
+    display: none;
+}
+
+.pl-fix-sides {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+}
+
+.pl-fix-side {
+    flex: 1 1 300px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pl-fix-label {
+    font-size: 12px;
+    font-weight: bold;
+    color: #666;
+}
+
+.pl-fix-grid {
+    display: grid;
+    grid-template-columns: 100px minmax(0, 1fr);
+    gap: 6px 8px;
+    align-items: center;
+}
+
+.pl-fix-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.pl-fix-cell select,
+.pl-unresolved-row select {
+    max-width: 100%;
+    font-size: 13px;
+}
+
+.pl-fix-goals {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pl-fix-goal-grid {
+    display: grid;
+    grid-template-columns: 64px 100px minmax(0, 1fr) 100px minmax(0, 1fr);
+    gap: 6px 8px;
+    align-items: center;
+}
+
+.pl-fix-head {
+    font-size: 11px;
+    color: #888;
 }

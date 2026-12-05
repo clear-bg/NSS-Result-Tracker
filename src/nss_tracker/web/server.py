@@ -194,8 +194,9 @@ from nss_tracker.database import tournaments as tournament_db
 from nss_tracker.tournaments import core as tournament_core
 from nss_tracker.database import participants as participant_db
 from nss_tracker.database import room_members as room_member_db
+from nss_tracker.participants import match_key as participant_match_key
 from nss_tracker.players import PlayerInputError
-from nss_tracker.web import player_pages, room_setup_pages, tournament_pages
+from nss_tracker.web import player_pages, room_link_pages, room_setup_pages, tournament_pages
 
 from nss_tracker import (
     detection_pause,
@@ -249,7 +250,6 @@ from nss_tracker.database.db import (
     fetch_pending_manual_rank_match_count,
     fetch_adjacent_private_rooms,
     fetch_private_room,
-    fetch_private_room_goals,
     fetch_private_room_matches,
     fetch_private_rooms,
     fetch_rank_warning_acks,
@@ -2282,23 +2282,37 @@ def _build_room_run_chart(results: list[str]) -> dict:
 
 
 def _build_room_goal_ranking(goal_rows: list[sqlite3.Row]) -> list[dict]:
-    """得点者・アシスト者に名前が出た人ごとのゴール数・アシスト数(Issue #511)。
+    """得点者・アシスト者ごとのゴール数・アシスト数(Issue #511/#530)。
 
-    GOAL_RECORD_MODEにより名前がNULLのゴール(許可リスト外の伏せ字)は数えない。
-    どちらのチームの得点かは記録していないため区別しない。並びはゴール数→アシスト数→名前。
+    プレイヤーに結び付いたゴール(Issue #530)はプレイヤーごとに数える(読み間違いがあっても
+    同じ人にまとまる)。まだ結び付いていないものは読んだ名前(照合キー)ごとに数え、
+    `unresolved`を立てる(画面では「?」を付ける)。オウンゴールは数えない。
+    GOAL_RECORD_MODEにより名前がNULLのゴール(許可リスト外の伏せ字)も数えない。
+    どちらのチームの得点かは区別しない。並びはゴール数→アシスト数→名前。
     """
-    stats: dict[str, dict] = {}
+    stats: dict[tuple, dict] = {}
+
+    def _add(name: Optional[str], player_id: Optional[int], player_name: Optional[str], field: str) -> None:
+        if player_id is not None and player_name is not None:
+            key: tuple = ("player", player_id)
+            entry = stats.setdefault(key, {"name": player_name, "unresolved": False, "goals": 0, "assists": 0})
+        elif name and participant_match_key(name):
+            key = ("name", participant_match_key(name))
+            entry = stats.setdefault(key, {"name": name, "unresolved": True, "goals": 0, "assists": 0})
+        else:
+            return
+        entry[field] += 1
+
     for goal in goal_rows:
-        if goal["scorer_name"]:
-            stats.setdefault(goal["scorer_name"], {"goals": 0, "assists": 0})["goals"] += 1
-        if goal["assist_name"]:
-            stats.setdefault(goal["assist_name"], {"goals": 0, "assists": 0})["assists"] += 1
-    ordered = sorted(stats.items(), key=lambda item: (-item[1]["goals"], -item[1]["assists"], item[0]))
-    max_goals = max((value["goals"] for _, value in ordered), default=0)
+        if goal["scorer_name"] != participant_db.OWN_GOAL_SCORER_NAME:
+            _add(goal["scorer_name"], goal["scorer_player_id"], goal["scorer_player_name"], "goals")
+        _add(goal["assist_name"], goal["assist_player_id"], goal["assist_player_name"], "assists")
+    ordered = sorted(stats.values(), key=lambda value: (-value["goals"], -value["assists"], value["name"]))
+    max_goals = max((value["goals"] for value in ordered), default=0)
     ranking = []
-    for index, (name, value) in enumerate(ordered, start=1):
+    for index, value in enumerate(ordered, start=1):
         bar_px = round(value["goals"] / max_goals * _ROOM_RANKING_BAR_MAX_PX) if max_goals else 0
-        ranking.append({"rank": index, "name": name, **value, "bar_px": bar_px})
+        ranking.append({"rank": index, **value, "bar_px": bar_px})
     return ranking
 
 
@@ -2330,7 +2344,8 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
         if row is None:
             return None
         match_rows = fetch_private_room_matches(conn, room_id)
-        goal_rows = fetch_private_room_goals(conn, room_id)
+        # Issue #530: ゴールはプレイヤーへの結び付けつきで読む
+        goal_rows = participant_db.fetch_room_goals(conn, room_id)
         previous_row, next_row = fetch_adjacent_private_rooms(conn, room_id)
         # Issue #518: 大会の部屋なら見出しの印と戻り先を大会ページにする。編集欄の大会の選択肢
         tournament_link = tournament_pages.room_link_label(conn, row)
@@ -2352,6 +2367,10 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
             side_summary = {
                 side: [entry["label"] for entry in side_entries if entry[side]] for side in ("mine", "opponent")
             }
+        # Issue #530: 読み取りで決まらなかった名前と、試合ごとに直す入力欄
+        unresolved_names = room_link_pages.unresolved_rows(conn, room_id)
+        link_choices = room_link_pages.player_choices(conn, room_id)
+        fix_forms = room_link_pages.match_fix_forms(conn, room_id, [match["id"] for match in match_rows])
     finally:
         conn.close()
     goal_counts: dict[int, int] = {}
@@ -2380,6 +2399,7 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
                 "interrupted": bool(match["interrupted"]),
                 "participants": _room_match_participants(participant_rows.get(match["id"], [])),
                 "side_entries": match_side_entries.get(match["id"]),
+                "fix": fix_forms.get(match["id"]),
             }
         )
     room = _private_room_summary(row)
@@ -2397,6 +2417,8 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
         "side_entries": side_entries,
         "side_summary": side_summary,
         "goal_ranking": _build_room_goal_ranking(goal_rows),
+        "unresolved_names": unresolved_names,
+        "link_choices": link_choices,
         # 編集欄の初期値。開始時刻は入力済みの値だけを入れ、自動の場合は空欄にする
         "edit_started_at": (
             datetime.fromisoformat(started_at_value).astimezone(JST).strftime("%Y-%m-%dT%H:%M")
@@ -3048,6 +3070,10 @@ def create_app(db_path: Path) -> FastAPI:
         error: Optional[str] = None,
         new_room: Optional[int] = None,
         sides_error: Optional[str] = None,
+        fix_match: Optional[int] = None,
+        fix_error: Optional[str] = None,
+        alias_error: Optional[str] = None,
+        linked: Optional[int] = None,
     ):
         """専用部屋の個別ページ(Issue #509/#511)。"""
         context = _build_private_room_context(db_path, room_id)
@@ -3058,6 +3084,11 @@ def create_app(db_path: Path) -> FastAPI:
         context["error"] = error
         context["new_room_id"] = new_room
         context["sides_error"] = sides_error
+        # Issue #530: 試合ごとに直す欄の誤り(その試合の欄を開いたまま出す)と、登録できなかったエイリアス
+        context["fix_match"] = fix_match
+        context["fix_error"] = fix_error
+        context["alias_error"] = alias_error
+        context["linked"] = linked
         return _TEMPLATES.TemplateResponse(request, "private_room.html", context)
 
     @app.post("/private-rooms/{room_id}")
@@ -3179,6 +3210,46 @@ def create_app(db_path: Path) -> FastAPI:
         finally:
             conn.close()
         return RedirectResponse(f"/private-rooms/{room_id}?status=sides_saved", status_code=303)
+
+    def _link_redirect(room_id: int, status: str, failures: list[str], extra: str = "") -> RedirectResponse:
+        url = f"/private-rooms/{room_id}?status={status}{extra}"
+        if failures:
+            url += f"&alias_error={quote('、'.join(failures))}"
+        return RedirectResponse(url, status_code=303)
+
+    @app.post("/private-rooms/{room_id}/unresolved")
+    async def private_room_unresolved_update(request: Request, room_id: int):
+        """読み取りで決まらなかった名前をまとめてプレイヤーに結び付ける(Issue #530)。"""
+        form = await request.form()
+        conn = _connect(db_path)
+        try:
+            if fetch_private_room(conn, room_id) is None:
+                raise HTTPException(status_code=404, detail="専用部屋が見つかりません")
+            changed, failures = room_link_pages.apply_unresolved(conn, room_id, form)
+        finally:
+            conn.close()
+        return _link_redirect(room_id, "unresolved_saved", failures, f"&linked={changed}")
+
+    @app.post("/private-rooms/{room_id}/matches/{match_id}/links")
+    async def private_room_match_links_update(request: Request, room_id: int, match_id: int):
+        """試合の出場者・得点・アシストを手で直す(Issue #530)。"""
+        form = await request.form()
+        conn = _connect(db_path)
+        try:
+            match = conn.execute("SELECT private_room_id FROM matches WHERE id = ?", (match_id,)).fetchone()
+            if match is None or match["private_room_id"] != room_id:
+                raise HTTPException(status_code=404, detail="試合が見つかりません")
+            try:
+                failures = room_link_pages.apply_match_fix(conn, room_id, match_id, form)
+            except participant_db.LinkInputError as exc:
+                _logger.warning("試合(matches.id=%d)の結び付けを保存できませんでした: %s", match_id, exc)
+                return RedirectResponse(
+                    f"/private-rooms/{room_id}?fix_match={match_id}&fix_error={quote(str(exc))}#match-{match_id}",
+                    status_code=303,
+                )
+        finally:
+            conn.close()
+        return _link_redirect(room_id, "links_saved", failures, f"&fix_match={match_id}")
 
     @app.post("/private-rooms/{room_id}/split")
     def private_room_split(room_id: int, match_id: int = Form(...)):
