@@ -23,6 +23,10 @@ Issue #529: 大会の新しい部屋では、対戦の組み合わせ(自チー�
 テンプレート`_room_sides_form.html`)も選ぶ。VS画面の名前を割り当てる候補を絞るため。
 自チーム側の既定は「自分のチーム」、相手チーム側を選ばなければ自チーム側以外の全エントリーから
 探す。部屋のページ(POST /private-rooms/{id}/sides)でも直せる。
+
+Issue #536: 大会の新しい部屋では、最初の出場メンバー(チームごとに4人まで、テンプレート
+`_room_lineup_form.html`)も選ぶ。自分のチームのメンバーが4人以下なら自チームに入れておく。
+選ばなければ、部屋の最初の試合で4人とも決まったチームの出場者を使う。
 """
 
 import logging
@@ -41,8 +45,10 @@ from nss_tracker.database import db
 from nss_tracker.database import participants as participant_db
 from nss_tracker.database import room_members as room_member_db
 from nss_tracker.database import tournaments as tournament_db
+from nss_tracker.lineups import LineupInputError
 from nss_tracker.players import PlayerInputError
 from nss_tracker.tournaments import core as tournament_core
+from nss_tracker.web import room_lineup_pages
 
 _logger = logging.getLogger("nss_tracker.web")
 
@@ -192,11 +198,19 @@ def register_routes(
         host_name: str,
         error: Optional[str],
         chosen_sides: Optional[dict[str, list[int]]] = None,
+        chosen_lineup: Optional[dict[str, list[int]]] = None,
     ):
         conn = connect(db_path)
         try:
             selection = private_room.get_tournament_selection()
+            new_tournament_room = selection is not None and selection.room_id is None
             context = {
+                # Issue #536: 大会の新しい部屋は最初の出場メンバーも選ぶ
+                "lineup_sides": (
+                    room_lineup_pages.setup_lineup_sides(conn, selection.tournament_id, chosen_lineup)
+                    if new_tournament_room
+                    else []
+                ),
                 **members_form_context(conn, rows),
                 # Issue #529: 大会の新しい部屋は対戦の組み合わせも選ぶ
                 "side_entries": (
@@ -239,6 +253,7 @@ def register_routes(
                 host_name=host_name,
                 error=message,
                 chosen_sides=chosen_from_form(form),
+                chosen_lineup=room_lineup_pages.selected_from_form(form),
             )
 
         unavailable = _unavailable_reason()
@@ -254,10 +269,13 @@ def register_routes(
         conn = connect(db_path)
         try:
             sides = None
+            lineup = None
             if selection is not None:
                 try:
                     sides = parse_side_entries(conn, selection.tournament_id, form)
-                except SideEntryError as exc:
+                    lineup = room_lineup_pages.parse_lineup(form)
+                    room_lineup_pages.check_setup_lineup(conn, selection.tournament_id, lineup, sides)
+                except (SideEntryError, LineupInputError) as exc:
                     return _error(str(exc))
             room_id = db.create_private_room_from_setup(
                 conn,
@@ -269,6 +287,8 @@ def register_routes(
             )
             if sides is not None and (sides["mine"] or sides["opponent"]):
                 participant_db.replace_room_side_entries(conn, room_id, sides["mine"], sides["opponent"])
+            if lineup is not None and sides is not None:
+                room_lineup_pages.save_setup_lineup(conn, room_id, selection.tournament_id, lineup, sides)
         except PlayerInputError as exc:
             return _error(str(exc))
         finally:

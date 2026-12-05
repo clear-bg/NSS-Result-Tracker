@@ -26,6 +26,12 @@
     <h2 class="rs-heading">対戦の組み合わせ</h2>
     {% include "_room_sides_form.html" %}
     {% endif %}
+    {% if lineup_sides %}
+    {# Issue #536: 最初の出場メンバー。選ばなければ最初の試合のVS画面で4人とも決まったチームの出場者を使う #}
+    <h2 class="rs-heading">最初の出場メンバー</h2>
+    {% include "_room_lineup_form.html" %}
+    <p class="pr-note">交代は部屋のページで記録します。選ばなければ、最初の試合のVS画面で4人とも決まったチームの出場者を最初の出場メンバーにします。</p>
+    {% endif %}
     {% if tournament_label %}<p class="pr-note">メンバーを空欄のまま作成すると、大会のエントリーのメンバーを候補にします。</p>{% endif %}
     {% include "_room_members_form.html" %}
     <div class="rm-submit">

@@ -6,6 +6,46 @@
 <link rel="stylesheet" href="/static/private_rooms.css?v={{ private_rooms_css_version }}">
 </head>
 <body>
+{# Issue #536: 交代の行と、後から直す欄(案Aの見た目)。試合の一覧の間と末尾で使う #}
+{% macro substitution_group(group, room_id, from_options) %}
+<div class="lu-sub-row" id="sub-{{ group.key|replace(':', '')|replace('.', '')|replace('+', '') }}">
+  <span class="lu-sub-label">交代({{ group.from_label }})</span>
+  <span class="lu-sub-text">{{ group.text }}</span>
+  <span class="pr-muted">{{ group.recorded_at }}</span>
+  <button type="button" class="pl-fix-toggle lu-sub-toggle" data-target="lu-sub-form-{{ group.key|replace(':', '')|replace('.', '')|replace('+', '') }}" aria-expanded="false">直す</button>
+</div>
+<form class="lu-sub-form" id="lu-sub-form-{{ group.key|replace(':', '')|replace('.', '')|replace('+', '') }}" method="post" action="/private-rooms/{{ room_id }}/substitutions/edit" hidden>
+  <input type="hidden" name="key" value="{{ group.key }}">
+  {{ substitution_fields(group.from_value, group.rows, from_options) }}
+  <div class="lu-sub-buttons">
+    <button type="submit" class="pr-save">保存</button>
+    <button type="submit" name="delete" value="1" class="lu-delete" data-confirm="この交代を取り消します。">この交代を取り消す</button>
+  </div>
+</form>
+{% endmacro %}
+{% macro substitution_fields(from_value, rows, from_options) %}
+<label class="lu-from">いつから
+  <select name="from">
+    {% for option in from_options %}<option value="{{ option.value }}"{% if option.value == from_value %} selected{% endif %}>{{ option.label }}</option>{% endfor %}
+    <option value="next"{% if from_value == "next" %} selected{% endif %}>次の試合から</option>
+  </select>
+</label>
+<div class="lu-pairs">
+  {% for row in rows %}
+  <span class="lu-pair-side">{{ row.side_label }}</span>
+  <input type="hidden" name="sub_side_{{ row.index }}" value="{{ row.side }}">
+  <select name="sub_out_{{ row.index }}" aria-label="{{ row.side_label }}の抜ける人">
+    <option value="">抜ける人</option>
+    {% for choice in row.choices %}<option value="{{ choice.id }}"{% if choice.id == row.out %} selected{% endif %}>{{ choice.name }}</option>{% endfor %}
+  </select>
+  <span class="pr-muted">→</span>
+  <select name="sub_in_{{ row.index }}" aria-label="{{ row.side_label }}の入る人">
+    <option value="">入る人</option>
+    {% for choice in row.choices %}<option value="{{ choice.id }}"{% if choice.id == row["in"] %} selected{% endif %}>{{ choice.name }}</option>{% endfor %}
+  </select>
+  {% endfor %}
+</div>
+{% endmacro %}
 {# Issue #509/#511: 専用部屋の個別ページ。見た目はArtifactのモックアップ3案から
    縦1列の案をユーザーと選んだ #}
 <div class="pr-page pr-detail">
@@ -26,6 +66,9 @@
   {% if status == "split" %}<p class="pr-message">部屋を分けました。{% if new_room_id %}<a href="/private-rooms/{{ new_room_id }}">新しい部屋を開く</a>{% endif %}</p>{% endif %}
   {% if status == "merged" %}<p class="pr-message">部屋をつなげました。</p>{% endif %}
   {% if status == "unresolved_saved" %}<p class="pr-message">読み取りで決まらなかった名前を{{ linked or 0 }}か所結び付けました。</p>{% endif %}
+  {% if status == "lineup_saved" %}<p class="pr-message">出場メンバーを保存しました。まだ誰か決まっていない出場者を割り当て直しました。</p>{% endif %}
+  {% if status == "substitution_saved" %}<p class="pr-message">交代を記録しました。</p>{% endif %}
+  {% if status == "substitution_deleted" %}<p class="pr-message">交代を取り消しました。</p>{% endif %}
   {% if status == "links_saved" %}<p class="pr-message">試合の出場者・得点・アシストを保存しました。</p>{% endif %}
   {% if alias_error %}<p class="pr-message pr-message-error">エイリアスに登録できなかった名前があります(結び付けは保存しました): {{ alias_error }}</p>{% endif %}
   {% if error %}<p class="pr-message pr-message-error">{{ error }}</p>{% endif %}
@@ -182,6 +225,53 @@
 </section>
 {% endif %}
 
+{% if lineup is not none %}
+{# Issue #536: 出場メンバーと交代。配信中は名前を押して入れ替える(案C) #}
+<section class="pr-section" id="lineup">
+  <div class="pr-detail-title">
+    <h2>出場メンバー</h2>
+    {% if lineup.has_lineup %}
+    <span class="pr-note">{{ lineup.next_match_no }}試合目(次の試合)から</span>
+    <button type="button" class="pr-edit-toggle lu-toggle" data-target="lu-initial-form" data-open-label="閉じる" data-closed-label="最初の出場メンバーを直す" aria-expanded="false" aria-controls="lu-initial-form">最初の出場メンバーを直す</button>
+    {% endif %}
+  </div>
+  {% if lineup_error %}<p class="pr-message pr-message-error">{{ lineup_error }}</p>{% endif %}
+  {% if lineup.has_lineup %}
+  <form class="lu-live" id="lu-live-form" method="post" action="/private-rooms/{{ room.id }}/substitutions">
+    <p class="pr-note">交代するときは、抜ける人の名前を押し、控えから入る人を押して「記録」。記録した後の試合から効きます(試合中に押したら次の試合から)。</p>
+    <div class="lu-sides">
+      {% for side in lineup.sides %}
+      <div class="lu-side">
+        <span class="lu-side-label">{{ side.label }}</span>
+        <div class="lu-chips">
+          {% for player in side.playing %}<button type="button" class="lu-chip lu-chip-{{ side.side }} lu-playing" data-side="{{ side.side }}" data-id="{{ player.id }}" data-name="{{ player.name }}">{{ player.name }}</button>{% else %}<span class="pr-muted">未設定</span>{% endfor %}
+        </div>
+        <div class="lu-bench">
+          <span class="lu-bench-label">控え</span>
+          {% for player in side.bench %}<button type="button" class="lu-chip lu-bench-chip" data-side="{{ side.side }}" data-id="{{ player.id }}" data-name="{{ player.name }}" disabled>{{ player.name }}</button>{% else %}<span class="pr-muted">なし</span>{% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="lu-pending" id="lu-pending" hidden>
+      <span class="lu-pending-label">記録する交代</span>
+      <span id="lu-pending-text"></span>
+      <span id="lu-pending-inputs"></span>
+      <button type="submit" class="pr-save">記録</button>
+      <button type="button" class="lu-cancel" id="lu-pending-reset">やめる</button>
+    </div>
+  </form>
+  {% else %}
+  <p class="pr-note">最初の出場メンバーを選んでください。選ばなければ、最初の試合のVS画面で4人とも決まったチームの出場者を使います。</p>
+  {% endif %}
+  <form class="rm-form" id="lu-initial-form" method="post" action="/private-rooms/{{ room.id }}/lineup"{% if lineup.has_lineup %} hidden{% endif %}>
+    {% with lineup_sides = lineup.initial_sides %}{% include "_room_lineup_form.html" %}{% endwith %}
+    {% if lineup.has_lineup %}<p class="pr-note">すべて「（選ばない）」にして保存すると、出場メンバーと交代の記録を消します。</p>{% endif %}
+    <div class="rm-submit"><button type="submit" class="rm-create">出場メンバーを保存</button></div>
+  </form>
+</section>
+{% endif %}
+
 {% if matches %}
 <section class="pr-section">
   <h2>勝敗の並び</h2>
@@ -233,14 +323,26 @@
   {% endif %}
 </section>
 
-<section class="pr-section">
-  <h2>試合</h2>
+<section class="pr-section" id="matches">
+  <div class="pr-detail-title">
+    <h2>試合</h2>
+    {% if lineup and lineup.has_lineup %}<button type="button" class="pr-edit-toggle lu-toggle" data-target="lu-add-form" data-open-label="閉じる" data-closed-label="＋ 交代を後から追加" aria-expanded="false" aria-controls="lu-add-form">＋ 交代を後から追加</button>{% endif %}
+  </div>
+  {% if lineup and lineup.has_lineup %}
+  {# Issue #536: 押し忘れた交代を、何試合目からかを選んで入れる #}
+  <form class="lu-sub-form lu-add-form" id="lu-add-form" method="post" action="/private-rooms/{{ room.id }}/substitutions/edit" hidden>
+    {{ substitution_fields(lineup.from_options[0].value if lineup.from_options else "next", lineup.add_rows, lineup.from_options) }}
+    <div class="lu-sub-buttons"><button type="submit" class="pr-save">追加</button></div>
+  </form>
+  {% endif %}
   <div class="pr-table">
     <div class="pr-table-inner pr-table-narrow">
       <div class="pr-row pr-match-row pr-head">
         <span>#</span><span>記録時刻</span><span>結果</span><span>スコア</span><span>ゴール数</span><span></span><span class="pr-manage-only"></span>
       </div>
       {% for match in matches %}
+      {% set match_index = loop.index0 %}
+      {% if lineup %}{% for group in lineup.groups if group.position == match_index %}{{ substitution_group(group, room.id, lineup.from_options) }}{% endfor %}{% endif %}
       <div class="pr-row pr-match-row pr-num-font" id="match-{{ match.id }}">
         <span class="pr-muted">{{ match.no }}</span>
         <span>{{ match.recorded_at }}</span>
@@ -259,6 +361,7 @@
           {% for person in match.participants[side] %}<span class="{{ 'pr-participant' if person.assigned else 'pr-participant pr-participant-unknown' }}"{% if not person.assigned %} title="まだ誰か決まっていません(読んだ名前)"{% endif %}>{{ person.name }}{% if not person.assigned %}?{% endif %}</span>{% else %}<span class="pr-muted">－</span>{% endfor %}
         </div>
         {% endfor %}
+        {% if match.lineup_mismatch %}<span class="lu-mismatch" title="読み取った出場者が、この試合の時点の出場メンバーと合いません(交代の記録漏れ・読み取りの誤り)">出場メンバーと違う</span>{% endif %}
       </div>
       {% endif %}
       {% if match.fix %}
@@ -319,6 +422,7 @@
       </form>
       {% endif %}
       {% endfor %}
+      {% if lineup %}{% for group in lineup.groups if group.position == matches|length %}{{ substitution_group(group, room.id, lineup.from_options) }}{% endfor %}{% endif %}
     </div>
   </div>
 </section>
@@ -392,6 +496,91 @@
       toggle.textContent = opening ? "閉じる" : "直す";
       toggle.setAttribute("aria-expanded", opening ? "true" : "false");
     });
+  });
+})();
+(function () {
+  // Issue #536: 「最初の出場メンバーを直す」「＋ 交代を後から追加」の開閉と、交代の取り消しの確認
+  document.querySelectorAll(".lu-toggle").forEach(function (toggle) {
+    var form = document.getElementById(toggle.dataset.target);
+    toggle.addEventListener("click", function () {
+      var opening = form.hidden;
+      form.hidden = !opening;
+      toggle.textContent = opening ? toggle.dataset.openLabel : toggle.dataset.closedLabel;
+      toggle.setAttribute("aria-expanded", opening ? "true" : "false");
+    });
+  });
+  document.querySelectorAll(".lu-delete[data-confirm]").forEach(function (button) {
+    button.addEventListener("click", function (event) {
+      if (!window.confirm(button.dataset.confirm)) {
+        event.preventDefault();
+      }
+    });
+  });
+  // 配信中の交代: 抜ける人の名前を押す→控えから入る人を押す→「記録」(案C)
+  var live = document.getElementById("lu-live-form");
+  if (!live) {
+    return;
+  }
+  var pending = [];
+  var selected = null;
+  var pendingBox = document.getElementById("lu-pending");
+  var pendingText = document.getElementById("lu-pending-text");
+  var pendingInputs = document.getElementById("lu-pending-inputs");
+  var playing = live.querySelectorAll(".lu-playing");
+  var bench = live.querySelectorAll(".lu-bench-chip");
+  function used(id) {
+    return pending.some(function (pair) { return pair.out === id || pair["in"] === id; });
+  }
+  function render() {
+    playing.forEach(function (chip) {
+      var pair = pending.filter(function (p) { return p.out === chip.dataset.id; })[0];
+      chip.textContent = pair ? chip.dataset.name + " → " + pair.inName : chip.dataset.name;
+      chip.classList.toggle("lu-selected", selected === chip);
+      chip.classList.toggle("lu-swapped", !!pair);
+    });
+    bench.forEach(function (chip) {
+      chip.disabled = !selected || chip.dataset.side !== selected.dataset.side || used(chip.dataset.id);
+    });
+    pendingBox.hidden = pending.length === 0;
+    pendingText.textContent = pending.map(function (p) {
+      return (p.side === "mine" ? "自チーム" : "相手") + ": " + p.outName + " → " + p.inName;
+    }).join(" / ");
+    pendingInputs.innerHTML = "";
+    pending.forEach(function (p, index) {
+      [["sub_side_", p.side], ["sub_out_", p.out], ["sub_in_", p["in"]]].forEach(function (field) {
+        var input = document.createElement("input");
+        input.type = "hidden";
+        input.name = field[0] + index;
+        input.value = field[1];
+        pendingInputs.appendChild(input);
+      });
+    });
+  }
+  playing.forEach(function (chip) {
+    chip.addEventListener("click", function () {
+      // 交代を決めた人をもう一度押すと、その交代をやめる
+      pending = pending.filter(function (p) { return p.out !== chip.dataset.id; });
+      selected = selected === chip ? null : chip;
+      render();
+    });
+  });
+  bench.forEach(function (chip) {
+    chip.addEventListener("click", function () {
+      if (!selected) {
+        return;
+      }
+      pending.push({
+        side: selected.dataset.side, out: selected.dataset.id, outName: selected.dataset.name,
+        "in": chip.dataset.id, inName: chip.dataset.name
+      });
+      selected = null;
+      render();
+    });
+  });
+  document.getElementById("lu-pending-reset").addEventListener("click", function () {
+    pending = [];
+    selected = null;
+    render();
   });
 })();
 (function () {

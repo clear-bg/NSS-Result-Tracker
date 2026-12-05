@@ -252,7 +252,8 @@ def delete_player(conn: sqlite3.Connection, player_id: int) -> None:
     """プレイヤーをエイリアスごと削除する。
 
     外部キー制約は有効化していないため、エイリアスも明示的に消す。
-    大会のエントリーに入っている間は削除できない(PlayerInputError、Issue #518)。
+    大会のエントリーに入っている間は削除できない(PlayerInputError、Issue #518)。専用部屋の
+    メンバー(Issue #528)・大会の部屋の出場メンバー(Issue #536)に入っている間も同じ。
     試合の出場者に割り当てられていた場合・得点/アシストに結び付いていた場合は、割り当てを外す
     (Issue #529/#530)。
     """
@@ -282,6 +283,20 @@ def delete_player(conn: sqlite3.Connection, player_id: int) -> None:
     ]
     if room_names:
         raise PlayerInputError(f"「{current.name}」は専用部屋のメンバーに入っているため削除できません: {'、'.join(room_names)}")
+    # Issue #536: 大会の部屋の出場メンバー・交代に入っている間も削除できない(交代の記録が崩れるため)
+    lineup_rooms = [
+        row["title"] or f"{row['id']}番の部屋"
+        for row in conn.execute(
+            "SELECT DISTINCT r.id, r.title FROM private_room_lineup_events e "
+            "JOIN private_rooms r ON r.id = e.private_room_id "
+            "WHERE e.in_player_id = ? OR e.out_player_id = ? ORDER BY r.id",
+            (player_id, player_id),
+        )
+    ]
+    if lineup_rooms:
+        raise PlayerInputError(
+            f"「{current.name}」は大会の部屋の出場メンバーに入っているため削除できません: {'、'.join(lineup_rooms)}"
+        )
     # Issue #529: 試合の出場者に割り当てられていた場合は、割り当てだけを外す(読んだ名前は残る)
     conn.execute(
         "UPDATE match_participants SET player_id = NULL, source = NULL WHERE player_id = ?", (player_id,)
