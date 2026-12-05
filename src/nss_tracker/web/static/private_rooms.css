@@ -61,6 +61,11 @@ h1 {
     min-width: 640px;
 }
 
+/* Issue #525: サムネイルの列がある部屋の一覧 */
+.pr-table-inner.pr-table-with-thumb {
+    min-width: 760px;
+}
+
 .pr-table-inner.pr-table-narrow {
     min-width: 420px;
 }
@@ -79,7 +84,28 @@ h1 {
 }
 
 .pr-room-row {
-    grid-template-columns: 170px minmax(0, 1fr) 140px 64px 84px 56px;
+    grid-template-columns: 112px 170px minmax(0, 1fr) 140px 64px 84px 56px;
+}
+
+/* Issue #525: 部屋の一覧のサムネイル(部屋の最初の試合のVS画面、16:9) */
+.vs-thumb {
+    display: block;
+    width: 112px;
+    height: 63px;
+    object-fit: cover;
+    border-radius: 4px;
+    background: #eef0f2;
+}
+
+.vs-thumb-none {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    border: 1px dashed #c9cdd2;
+    background: none;
+    color: #75797f;
+    font-size: 11px;
 }
 
 .pr-match-row {
@@ -162,6 +188,55 @@ h1 {
     display: flex;
     flex-direction: column;
     gap: 6px;
+}
+
+/* Issue #525: 見出しと、その右の部屋の最初の試合のVS画面 */
+.pr-detail-top {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: flex-start;
+}
+
+.pr-detail-top-main {
+    flex: 1 1 320px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pr-head-thumb {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+    font-size: 12px;
+    color: #1a73e8;
+    text-decoration: none;
+}
+
+.pr-head-thumb img {
+    display: block;
+    width: 240px;
+    height: 135px;
+    object-fit: cover;
+    border-radius: 4px;
+}
+
+/* Issue #525: 大会本番の部屋の試合の一覧の「VS画面」リンクと、「直す」を開いたときのVS画面 */
+.pr-match-actions {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    font-size: 13px;
+}
+
+.pl-fix-vs img {
+    display: block;
+    width: 100%;
+    max-width: 640px;
+    border-radius: 4px;
 }
 
 .pr-detail-title {

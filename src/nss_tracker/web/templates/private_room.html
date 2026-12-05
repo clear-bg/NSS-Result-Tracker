@@ -51,6 +51,9 @@
 <div class="pr-page pr-detail">
 <div class="pr-detail-head">
   {% if tournament_link %}<a class="pr-back" href="/tournaments/{{ tournament_link.id }}">← {{ tournament_link.name }}</a>{% else %}<a class="pr-back" href="/private-rooms">← 専用部屋一覧</a>{% endif %}
+  {# Issue #525: 見出しの右に部屋の最初の試合のVS画面(押すと大きく開く) #}
+  <div class="pr-detail-top">
+  <div class="pr-detail-top-main">
   <div class="pr-detail-title">
     <h1>{{ room.title or "（未設定）" }}</h1>
     <button type="button" class="pr-edit-toggle" id="pr-edit-toggle" aria-expanded="{{ 'true' if error else 'false' }}" aria-controls="pr-edit-form">{{ "編集を閉じる" if error else "編集" }}</button>
@@ -58,6 +61,14 @@
   </div>
   {% if tournament_link %}<div><span class="pr-tournament-badge">大会 {{ tournament_link.label }}</span></div>{% endif %}
   <div class="pr-detail-meta">{{ room.started_at }} 開始{% if room.host_name %}・主催 {{ room.host_name }}{% endif %}</div>
+  </div>
+  {% if room.thumbnail %}
+  <a class="pr-head-thumb" href="/vs-screenshots/{{ room.thumbnail }}" target="_blank" rel="noopener">
+    <img src="/vs-screenshots/{{ room.thumbnail }}" alt="最初の試合のVS画面">
+    <span>最初の試合のVS画面</span>
+  </a>
+  {% endif %}
+  </div>
   {% if status == "saved" %}<p class="pr-message">保存しました。</p>{% endif %}
   {% if status == "created" %}<p class="pr-message">部屋を作成しました。次の専用部屋の試合からこの部屋に記録します。</p>{% endif %}
   {% if status == "created_and_confirmed" %}<p class="pr-message">部屋を作成しました。OBS Virtual Camera・OBS・YouTube連携への接続を開始します。</p>{% endif %}
@@ -349,7 +360,7 @@
         <span class="pr-result pr-result-{{ match.result }}">{{ match.result_label }}</span>
         <span>{% if match.score %}{{ match.score }}{% else %}<span class="pr-muted">－</span>{% endif %}</span>
         <span class="pr-goal-cell">{{ match.goal_count }}{% if match.interrupted %}<span class="pr-tag-interrupted">中断</span>{% endif %}</span>
-        <span>{% if match.fix %}<button type="button" class="pl-fix-toggle" data-target="pl-fix-{{ match.id }}" aria-expanded="{{ 'true' if fix_match == match.id and fix_error else 'false' }}" aria-controls="pl-fix-{{ match.id }}">{{ "閉じる" if fix_match == match.id and fix_error else "直す" }}</button>{% endif %}</span>
+        <span class="pr-match-actions">{% if match.vs_screenshot %}<a href="/vs-screenshots/{{ match.vs_screenshot }}" target="_blank" rel="noopener">VS画面</a>{% endif %}{% if match.fix %}<button type="button" class="pl-fix-toggle" data-target="pl-fix-{{ match.id }}" aria-expanded="{{ 'true' if fix_match == match.id and fix_error else 'false' }}" aria-controls="pl-fix-{{ match.id }}">{{ "閉じる" if fix_match == match.id and fix_error else "直す" }}</button>{% endif %}</span>
         <span class="pr-manage-only">{% if not loop.first %}<button type="submit" form="pr-split-form" name="match_id" value="{{ match.id }}" class="pr-split-button" data-confirm="1〜{{ match.no - 1 }}試合目と{{ match.no }}〜{{ matches|length }}試合目に分けます。{{ match.no }}試合目以降が新しい部屋になり、新しい部屋のタイトル・主催者・開始時刻は空欄で始まります。"{% if in_progress %} disabled{% endif %}>ここから分ける</button>{% endif %}</span>
       </div>
       {% if match.participants %}
@@ -368,6 +379,7 @@
       {# Issue #530: 試合ごとに出場者8人と得点・アシストを直す。「直す」を押したときだけ開く #}
       <form class="pl-fix" id="pl-fix-{{ match.id }}" method="post" action="/private-rooms/{{ room.id }}/matches/{{ match.id }}/links"{% if not (fix_match == match.id and fix_error) %} hidden{% endif %}>
         {% if fix_match == match.id and fix_error %}<p class="pr-message pr-message-error">{{ fix_error }}</p>{% endif %}
+        {% if match.vs_screenshot %}<a class="pl-fix-vs" href="/vs-screenshots/{{ match.vs_screenshot }}" target="_blank" rel="noopener"><img src="/vs-screenshots/{{ match.vs_screenshot }}" alt="この試合のVS画面" loading="lazy"></a>{% endif %}
         {% if match.fix.sides %}
         <div class="pl-fix-sides">
           {% for side, label, rows in match.fix.sides %}

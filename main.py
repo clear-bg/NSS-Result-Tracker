@@ -65,6 +65,7 @@ from nss_tracker.config import (
 )
 from nss_tracker.database import db
 from nss_tracker.database import participants as participant_db
+from nss_tracker.database import vs_screenshots as vs_screenshot_db
 from nss_tracker.detection.motion import BlackoutWatcher, StabilityMonitor, is_full_blackout
 from nss_tracker.detection.rank_ocr import (
     GAUGE_ROI_ENLARGED,
@@ -73,6 +74,7 @@ from nss_tracker.detection.rank_ocr import (
 )
 from nss_tracker.detection.vs_rank import _get_reader as _get_vs_rank_reader
 from nss_tracker import detection_pause, match_activity, match_transition, private_room, shutdown_request, startup_gate
+from nss_tracker import vs_screenshots
 from nss_tracker.obs_control import ObsSceneController
 from nss_tracker.rank_entry_clips import (
     DEFAULT_CLIPS_DIR,
@@ -342,8 +344,27 @@ def _record_match_result(conn: sqlite3.Connection, session_id: Optional[int], re
         _record_participants(conn, match_id, result)
     if is_private:
         _link_goals(conn, match_id, result)
+    if result.vs_frame is not None:
+        _store_vs_screenshot(conn, match_id, result)
 
     return match_id
+
+
+def _store_vs_screenshot(conn: sqlite3.Connection, match_id: int, result: MatchResult) -> None:
+    """Issue #525: 専用部屋のVS画面のフレームを、残す試合ならJPEGで保存して試合に紐付ける。
+
+    大会本番の部屋は全試合、それ以外の部屋は部屋の最初の試合だけ残す。保存に失敗しても
+    試合の記録には影響させない(WARNINGだけ出す)。
+    """
+    if not vs_screenshot_db.should_store(conn, match_id):
+        return
+    try:
+        name = vs_screenshots.save(result.vs_frame, result.vs_detected_at or result.detected_at)
+    except (OSError, ValueError) as exc:
+        logger.warning("%d試合目 VS画面のスクリーンショットを保存できませんでした: %s", result.session_match_no, exc)
+        return
+    vs_screenshot_db.set_screenshot(conn, match_id, name)
+    logger.info("%d試合目 VS画面のスクリーンショットを保存しました: match_id=%d %s", result.session_match_no, match_id, name)
 
 
 def _record_participants(conn: sqlite3.Connection, match_id: int, result: MatchResult) -> None:

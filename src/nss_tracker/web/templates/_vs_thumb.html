@@ -1,0 +1,2 @@
+{# Issue #525: 部屋の一覧のサムネイル(部屋の最初の試合のVS画面)。必要な値: room #}
+{% if room.thumbnail %}<img class="vs-thumb" src="/vs-screenshots/{{ room.thumbnail }}" alt="最初の試合のVS画面" loading="lazy">{% else %}<span class="vs-thumb vs-thumb-none">VS画面なし</span>{% endif %}

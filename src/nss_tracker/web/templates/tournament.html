@@ -158,13 +158,14 @@
   <h2>{{ label }}</h2>
   {% if rooms %}
   <div class="pr-table">
-    <div class="pr-table-inner">
+    <div class="pr-table-inner pr-table-with-thumb">
       <div class="pr-row {{ 'tn-main-room-row' if with_stage else 'tn-room-row' }} pr-head">
-        <span>開始</span>{% if with_stage %}<span>段階</span>{% endif %}<span>タイトル</span>
+        <span></span><span>開始</span>{% if with_stage %}<span>段階</span>{% endif %}<span>タイトル</span>
         <span class="pr-num">試合数</span><span class="pr-num">勝-分-負</span><span class="pr-num">勝率</span>
       </div>
       {% for room in rooms %}
       <a class="pr-row {{ 'tn-main-room-row' if with_stage else 'tn-room-row' }} pr-link" href="/private-rooms/{{ room.id }}">
+        {% include "_vs_thumb.html" %}
         <span class="pr-num-font">{{ room.started_at }}</span>
         {% if with_stage %}<span>{{ room.stage_name or "" }}</span>{% endif %}
         {% if room.title %}<span class="pr-title">{{ room.title }}</span>{% else %}<span class="pr-muted">（未設定）</span>{% endif %}

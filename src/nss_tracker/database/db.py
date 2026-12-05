@@ -93,6 +93,7 @@ from nss_tracker.database import participants as participant_db
 from nss_tracker.database import players as player_db
 from nss_tracker.database import room_members as room_member_db
 from nss_tracker.database import tournaments as tournament_db
+from nss_tracker.database import vs_screenshots as vs_screenshot_db
 from nss_tracker.detection.vs_rank import SlotRank
 from nss_tracker.state.match_state import MatchResult
 from nss_tracker.timeutil import JST, now_jst
@@ -781,6 +782,8 @@ def connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     participant_db.ensure_schema(conn)
     # Issue #536: 大会の部屋の出場メンバーと交代
     lineup_db.ensure_schema(conn)
+    # Issue #525: VS画面のスクリーンショット
+    vs_screenshot_db.ensure_schema(conn)
     logger.info("DBに接続しました: %s", Path(db_path).resolve())
     return conn
 
@@ -1500,7 +1503,8 @@ _PRIVATE_ROOM_SUMMARY_SELECT = """
            COUNT(m.id) AS total,
            SUM(m.result = 'win') AS win,
            SUM(m.result = 'draw') AS draw,
-           SUM(m.result = 'lose') AS lose
+           SUM(m.result = 'lose') AS lose,
+           """ + vs_screenshot_db.ROOM_THUMBNAIL_SQL + """ AS thumbnail
     FROM private_rooms r
     JOIN matches m ON m.private_room_id = r.id AND m.excluded = 0
 """
@@ -1545,7 +1549,7 @@ def fetch_private_room(conn: sqlite3.Connection, room_id: int) -> Optional[sqlit
     return conn.execute(
         "SELECT r.id, r.session_id, r.title, r.host_name, r.started_at, r.tournament_id, r.tournament_kind, "
         "r.stage_name, r.created_at AS first_detected_at, NULL AS last_detected_at, 0 AS total, 0 AS win, "
-        "0 AS draw, 0 AS lose FROM private_rooms r WHERE r.id = ? AND r.setup_at IS NOT NULL "
+        "0 AS draw, 0 AS lose, NULL AS thumbnail FROM private_rooms r WHERE r.id = ? AND r.setup_at IS NOT NULL "
         "AND NOT EXISTS (SELECT 1 FROM matches WHERE private_room_id = r.id)",
         (room_id,),
     ).fetchone()
