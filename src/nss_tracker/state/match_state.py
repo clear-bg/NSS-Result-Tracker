@@ -694,6 +694,7 @@ from nss_tracker.detection.rank_ocr import (
     read_rank_gauge_fill,
 )
 from nss_tracker.detection.team_color import read_team_colors
+from nss_tracker.detection.vs_name import read_vs_screen_names
 from nss_tracker.detection.vs_rank import SlotRank, read_vs_screen_ranks
 from nss_tracker.detection_config import get_detection_value
 from nss_tracker.state.center_score_tracker import CenterScoreTracker, OcrRequest, Score, is_plausible_transition
@@ -969,9 +970,13 @@ class VsScreenOcrResult(NamedTuple):
     opponent_ranks: list[SlotRank]
     mine_team_color: Optional[str]
     opponent_team_color: Optional[str]
+    # Issue #529: 名前タグから読んだ名前(スロット0から4人分ずつ、読めなければNone)。
+    # 名前を読まなかった試合(野良・ランクを賭けた試合)はどちらも空リスト
+    mine_names: list[Optional[str]] = []
+    opponent_names: list[Optional[str]] = []
 
 
-def _run_vs_screen_ocr(frame: np.ndarray) -> VsScreenOcrResult:
+def _run_vs_screen_ocr(frame: np.ndarray, read_names: bool = False) -> VsScreenOcrResult:
     """VS画面のランクOCRとチームカラー読み取りをまとめて実行する(Issue #397)。
 
     Issue #189ではバックグラウンドスレッドに逃がしていたが、実測でこの処理中に
@@ -980,14 +985,25 @@ def _run_vs_screen_ocr(frame: np.ndarray) -> VsScreenOcrResult:
     道連れで止まる(Issue #303で判明済みの制約)。_run_goal_ocr()と同じく
     ProcessPoolExecutorへ丸ごと投げられるよう、モジュール直下の関数にまとめた
     (モジュール直下に置く理由も_run_goal_ocr()と同じ)。
+
+    Issue #529: read_namesがTrue(専用部屋)なら、8人の名前タグも続けて読む(1回のVS画面で
+    4〜6.5秒、#520の実測)。ただし自分のランクバッジを読めた試合はランクを賭けた野良の
+    試合(専用部屋の設定のまま野良へ移った場合。設定はこの後で自動的に野良へ戻る、
+    Issue #506)のため読まない(知らない人の名前を残さないため)。
     """
     mine_ranks, opponent_ranks = read_vs_screen_ranks(frame)
     mine_team_color, opponent_team_color = read_team_colors(frame)
+    mine_names: list[Optional[str]] = []
+    opponent_names: list[Optional[str]] = []
+    if read_names and not (mine_ranks and mine_ranks[0].tier is not None):
+        mine_names, opponent_names = read_vs_screen_names(frame)
     return VsScreenOcrResult(
         mine_ranks=mine_ranks,
         opponent_ranks=opponent_ranks,
         mine_team_color=mine_team_color,
         opponent_team_color=opponent_team_color,
+        mine_names=mine_names,
+        opponent_names=opponent_names,
     )
 
 
@@ -1113,6 +1129,13 @@ class MatchResult:
     # Issue #493: 専用部屋で「やりなおす」等により、「試合終了」を見ないまま次の
     # VS画面へ戻った試合。resultはscore(無ければ0-0)から決めている
     interrupted: bool = False
+    # Issue #529: 専用部屋でVS画面の名前タグから読んだ名前(スロット0から4人分ずつ、
+    # 読めなければNone)。名前を読まなかった試合はどちらも空リスト
+    vs_mine_names: list[Optional[str]] = field(default_factory=list)
+    vs_opponent_names: list[Optional[str]] = field(default_factory=list)
+    # Issue #529: VS画面を確定した時刻(JST)。部屋の開始時刻の表示に使う。VS画面を
+    # 見逃した試合ではNone
+    vs_detected_at: Optional[datetime] = None
 
 
 class MatchStateMachine:
@@ -1240,6 +1263,10 @@ class MatchStateMachine:
         self._pending_vs_opponent_ranks: list[SlotRank] = []
         self._pending_mine_team_color: Optional[str] = None
         self._pending_opponent_team_color: Optional[str] = None
+        # Issue #529: VS画面の名前タグから読んだ名前と、VS画面を確定した時刻
+        self._pending_vs_mine_names: list[Optional[str]] = []
+        self._pending_vs_opponent_names: list[Optional[str]] = []
+        self._pending_vs_detected_at: Optional[datetime] = None
         # Issue #145: VS画面確定を検知した直後の1フレームだけpop_vs_screen_event()が
         # 返す値。取得されると(popされると)Noneに戻る「取得したら消費される」設計
         self._vs_screen_event: Optional[VsScreenEvent] = None
@@ -1616,7 +1643,11 @@ class MatchStateMachine:
             # メインループも道連れで止まる(実測4.4〜4.8秒)ため、
             # _rank_ocr_executor(本番はProcessPoolExecutor)へ投げる
             self._vs_ocr_match_no = self._session_match_no
-            self._vs_ocr_future = self._rank_ocr_executor.submit(_run_vs_screen_ocr, frame)
+            self._pending_vs_detected_at = now_jst()
+            # Issue #529: 名前タグは専用部屋(大会の部屋を含む)のときだけ読む
+            self._vs_ocr_future = self._rank_ocr_executor.submit(
+                _run_vs_screen_ocr, frame, get_room_type() == "private"
+            )
         return interrupted
 
     def _poll_vs_ocr(self, wait: bool = False) -> None:
@@ -1639,6 +1670,8 @@ class MatchStateMachine:
         self._pending_vs_opponent_ranks = result.opponent_ranks
         self._pending_mine_team_color = result.mine_team_color
         self._pending_opponent_team_color = result.opponent_team_color
+        self._pending_vs_mine_names = result.mine_names
+        self._pending_vs_opponent_names = result.opponent_names
         # Issue #145: 試合結果確定(MatchResult)を待たず、main.py側が
         # 次にprocess_frame()を呼んだタイミングですぐDBへ反映できるようにする
         # (pop_vs_screen_event参照)
@@ -1664,6 +1697,14 @@ class MatchStateMachine:
             result.mine_team_color,
             result.opponent_team_color,
         )
+        if result.mine_names or result.opponent_names:
+            # Issue #529: 読んだ名前(割り当てた人は試合結果の保存時にmain.pyが出す)
+            logger.info(
+                "%d試合目 VS画面の名前: mine=%s opponent=%s",
+                match_no,
+                result.mine_names,
+                result.opponent_names,
+            )
 
     def _check_for_match_end(self, frame: np.ndarray, now: float) -> None:
         if not is_match_end_screen(frame):
@@ -2429,6 +2470,9 @@ class MatchStateMachine:
             league_change_label_detected=league_change_label_detected,
             score=self._match_score,
             interrupted=interrupted,
+            vs_mine_names=self._pending_vs_mine_names,
+            vs_opponent_names=self._pending_vs_opponent_names,
+            vs_detected_at=self._pending_vs_detected_at,
         )
 
     def _reset_match_state(self) -> None:
@@ -2449,6 +2493,9 @@ class MatchStateMachine:
         self._pending_vs_opponent_ranks = []
         self._pending_mine_team_color = None
         self._pending_opponent_team_color = None
+        self._pending_vs_mine_names = []
+        self._pending_vs_opponent_names = []
+        self._pending_vs_detected_at = None
         self._vs_screen_debounce.reset()
         self._vs_recorded_this_match = False
         self._vs_confirmed_this_match = False

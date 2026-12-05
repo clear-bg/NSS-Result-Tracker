@@ -18,6 +18,11 @@
 
 メンバーの入力欄(テンプレート`_room_members_form.html`)は、部屋のページのメンバー編集
 (server.pyのPOST /private-rooms/{id}/members)でも使う。
+
+Issue #529: 大会の新しい部屋では、対戦の組み合わせ(自チーム側・相手チーム側のエントリー、
+テンプレート`_room_sides_form.html`)も選ぶ。VS画面の名前を割り当てる候補を絞るため。
+自チーム側の既定は「自分のチーム」、相手チーム側を選ばなければ自チーム側以外の全エントリーから
+探す。部屋のページ(POST /private-rooms/{id}/sides)でも直せる。
 """
 
 import logging
@@ -33,6 +38,7 @@ from nss_tracker import match_activity, private_room, startup_gate
 from nss_tracker import players as player_rules
 from nss_tracker.config import ConfigError, get_room_type
 from nss_tracker.database import db
+from nss_tracker.database import participants as participant_db
 from nss_tracker.database import room_members as room_member_db
 from nss_tracker.database import tournaments as tournament_db
 from nss_tracker.players import PlayerInputError
@@ -99,6 +105,59 @@ def members_form_context(conn: sqlite3.Connection, rows: list[dict]) -> dict:
     return {"member_rows": rows, "name_lookup": room_member_db.name_lookup(conn)}
 
 
+class SideEntryError(ValueError):
+    """対戦の組み合わせの入力の誤り。"""
+
+
+def side_entry_rows(
+    conn: sqlite3.Connection, tournament_id: int, chosen: Optional[dict[str, list[int]]] = None
+) -> list[dict]:
+    """対戦の組み合わせの入力欄の行(エントリーごと)。chosenがNoneなら既定(自分のチームを自チーム側)。"""
+    labels = participant_db.entry_labels(conn, tournament_id)
+    mine_flags = {
+        row[0]: bool(row[1])
+        for row in conn.execute("SELECT id, is_mine FROM tournament_entries WHERE tournament_id = ?", (tournament_id,))
+    }
+    rows = []
+    for entry_id, label in labels.items():
+        if chosen is None:
+            mine, opponent = mine_flags.get(entry_id, False), False
+        else:
+            mine, opponent = entry_id in chosen.get("mine", []), entry_id in chosen.get("opponent", [])
+        rows.append(
+            {"id": entry_id, "label": label, "is_mine": mine_flags.get(entry_id, False), "mine": mine, "opponent": opponent}
+        )
+    return rows
+
+
+def parse_side_entries(conn: sqlite3.Connection, tournament_id: int, form) -> dict[str, list[int]]:
+    """送信された対戦の組み合わせを読む。同じエントリーが両方の陣営にあればSideEntryError。"""
+    valid = set(participant_db.entry_labels(conn, tournament_id))
+    chosen: dict[str, list[int]] = {}
+    for side, key in (("mine", "mine_entry"), ("opponent", "opponent_entry")):
+        ids = []
+        for value in form.getlist(key):
+            try:
+                entry_id = int(value)
+            except ValueError:
+                raise SideEntryError("対戦の組み合わせの値が正しくありません。") from None
+            if entry_id not in valid:
+                raise SideEntryError("この大会のエントリーではないものが選ばれています。")
+            ids.append(entry_id)
+        chosen[side] = list(dict.fromkeys(ids))
+    if set(chosen["mine"]) & set(chosen["opponent"]):
+        raise SideEntryError("同じエントリーを自チーム側と相手チーム側の両方には選べません。")
+    return chosen
+
+
+def chosen_from_form(form) -> dict[str, list[int]]:
+    """誤りがあったときの再表示用に、送信された選択をそのまま読む。"""
+    result = {}
+    for side, key in (("mine", "mine_entry"), ("opponent", "opponent_entry")):
+        result[side] = [int(value) for value in form.getlist(key) if value.isdigit()]
+    return result
+
+
 def _selection_label(conn: sqlite3.Connection) -> Optional[str]:
     selection = private_room.get_tournament_selection()
     if selection is None:
@@ -125,11 +184,26 @@ def register_routes(
     static_asset_version: Callable[[str], str],
     connect: Callable[[Path], sqlite3.Connection],
 ) -> None:
-    def _render(request: Request, *, rows: list[dict], title: str, host_name: str, error: Optional[str]):
+    def _render(
+        request: Request,
+        *,
+        rows: list[dict],
+        title: str,
+        host_name: str,
+        error: Optional[str],
+        chosen_sides: Optional[dict[str, list[int]]] = None,
+    ):
         conn = connect(db_path)
         try:
+            selection = private_room.get_tournament_selection()
             context = {
                 **members_form_context(conn, rows),
+                # Issue #529: 大会の新しい部屋は対戦の組み合わせも選ぶ
+                "side_entries": (
+                    side_entry_rows(conn, selection.tournament_id, chosen_sides)
+                    if selection is not None and selection.room_id is None
+                    else []
+                ),
                 "tournament_label": _selection_label(conn),
                 "title": title,
                 "host_name": host_name,
@@ -158,7 +232,14 @@ def register_routes(
 
         def _error(message: str):
             _logger.warning("部屋の設定画面からの部屋の作成を受け付けませんでした: %s", message)
-            return _render(request, rows=rows, title=title, host_name=host_name, error=message)
+            return _render(
+                request,
+                rows=rows,
+                title=title,
+                host_name=host_name,
+                error=message,
+                chosen_sides=chosen_from_form(form),
+            )
 
         unavailable = _unavailable_reason()
         if unavailable:
@@ -169,16 +250,25 @@ def register_routes(
             members = parse_members(form)
         except PlayerInputError as exc:
             return _error(str(exc))
+        selection = private_room.get_tournament_selection()
         conn = connect(db_path)
         try:
+            sides = None
+            if selection is not None:
+                try:
+                    sides = parse_side_entries(conn, selection.tournament_id, form)
+                except SideEntryError as exc:
+                    return _error(str(exc))
             room_id = db.create_private_room_from_setup(
                 conn,
                 db.fetch_current_session_id(conn),
                 title=title or None,
                 host_name=host_name or None,
                 members=members,
-                tournament=private_room.get_tournament_selection(),
+                tournament=selection,
             )
+            if sides is not None and (sides["mine"] or sides["opponent"]):
+                participant_db.replace_room_side_entries(conn, room_id, sides["mine"], sides["opponent"])
         except PlayerInputError as exc:
             return _error(str(exc))
         finally:

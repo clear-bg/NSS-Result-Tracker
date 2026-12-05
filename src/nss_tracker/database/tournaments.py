@@ -367,6 +367,9 @@ def delete_entry(conn: sqlite3.Connection, tournament_id: int, entry_id: int) ->
     row = _fetch_entry_row(conn, tournament_id, entry_id)
     with conn:
         conn.execute("DELETE FROM tournament_entry_members WHERE entry_id = ?", (entry_id,))
+        # Issue #529: 部屋の対戦の組み合わせ・試合の陣営のエントリーからも外す
+        conn.execute("DELETE FROM private_room_side_entries WHERE entry_id = ?", (entry_id,))
+        conn.execute("DELETE FROM match_side_entries WHERE entry_id = ?", (entry_id,))
         conn.execute("DELETE FROM tournament_entries WHERE id = ?", (entry_id,))
     logger.info("エントリーを削除しました(tournament_entries.id=%d): %s", entry_id, row["name"])
 

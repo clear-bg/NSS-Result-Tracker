@@ -253,6 +253,7 @@ def delete_player(conn: sqlite3.Connection, player_id: int) -> None:
 
     外部キー制約は有効化していないため、エイリアスも明示的に消す。
     大会のエントリーに入っている間は削除できない(PlayerInputError、Issue #518)。
+    試合の出場者に割り当てられていた場合は、割り当てを外す(Issue #529)。
     """
     current = fetch_player(conn, player_id)
     if current is None:
@@ -280,6 +281,10 @@ def delete_player(conn: sqlite3.Connection, player_id: int) -> None:
     ]
     if room_names:
         raise PlayerInputError(f"「{current.name}」は専用部屋のメンバーに入っているため削除できません: {'、'.join(room_names)}")
+    # Issue #529: 試合の出場者に割り当てられていた場合は、割り当てだけを外す(読んだ名前は残る)
+    conn.execute(
+        "UPDATE match_participants SET player_id = NULL, source = NULL WHERE player_id = ?", (player_id,)
+    )
     conn.execute("DELETE FROM player_aliases WHERE player_id = ?", (player_id,))
     conn.execute("DELETE FROM players WHERE id = ?", (player_id,))
     conn.commit()

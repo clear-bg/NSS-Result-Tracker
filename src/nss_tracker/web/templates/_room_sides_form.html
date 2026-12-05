@@ -1,0 +1,35 @@
+{# Issue #529: 大会の部屋の対戦の組み合わせ(自チーム側・相手チーム側のエントリー)の入力欄。
+   部屋の設定画面(大会の新しい部屋)と部屋のページで使う。外側の<form>の中に置く。必要な値: side_entries #}
+<div class="rs-sides">
+  <div class="pr-table">
+    <div class="pr-table-inner pr-table-narrow">
+      <div class="pr-row rs-row pr-head"><span>エントリー</span><span>自チーム側</span><span>相手チーム側</span></div>
+      {% for entry in side_entries %}
+      <div class="pr-row rs-row">
+        <span>{{ entry.label }}{% if entry.is_mine %}<span class="rs-mine">自分</span>{% endif %}</span>
+        <label class="rs-check"><input type="checkbox" name="mine_entry" value="{{ entry.id }}"{% if entry.mine %} checked{% endif %} aria-label="{{ entry.label }}を自チーム側にする"></label>
+        <label class="rs-check"><input type="checkbox" name="opponent_entry" value="{{ entry.id }}"{% if entry.opponent %} checked{% endif %} aria-label="{{ entry.label }}を相手チーム側にする"></label>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  <p class="pr-note">VS画面で読んだ名前を、ここで選んだエントリーのメンバーに割り当てます。自チーム側を選ばなければ「自分」のエントリー、相手チーム側を選ばなければ自チーム側以外の全エントリーから探します。相手が変わったら新しい部屋にしてください。</p>
+</div>
+<script>
+(function () {
+  // 同じエントリーを両方の陣営には選べないようにする(サーバー側でも確かめる)
+  document.querySelectorAll(".rs-sides .rs-row").forEach(function (row) {
+    var boxes = row.querySelectorAll('input[type="checkbox"]');
+    if (boxes.length !== 2) {
+      return;
+    }
+    boxes.forEach(function (box, index) {
+      box.addEventListener("change", function () {
+        if (box.checked) {
+          boxes[1 - index].checked = false;
+        }
+      });
+    });
+  });
+})();
+</script>
