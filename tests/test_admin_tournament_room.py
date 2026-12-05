@@ -185,11 +185,11 @@ def test_admin_selects_tournament_room_and_hides_new_room_button(client):
     )
 
     assert "error" not in response.url.params
+    # Issue #528: 大会の「新しい部屋」を選んだら部屋の設定画面へ移る
+    assert response.url.path == "/private-rooms/new"
     assert private_room.get_tournament_selection() == TournamentSelection(tournament_id, "practice")
     status = client.get("/api/private-room-status").json()
     assert status["tournament_label"] == "架空カップの練習(新しい部屋)"
-    response = client.post("/admin/private-room/new")
-    assert response.url.params["error"]
     assert private_room.is_new_room_requested() is False
 
 

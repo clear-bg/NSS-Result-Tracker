@@ -192,7 +192,9 @@ from starlette.concurrency import run_in_threadpool
 
 from nss_tracker.database import tournaments as tournament_db
 from nss_tracker.tournaments import core as tournament_core
-from nss_tracker.web import player_pages, tournament_pages
+from nss_tracker.database import room_members as room_member_db
+from nss_tracker.players import PlayerInputError
+from nss_tracker.web import player_pages, room_setup_pages, tournament_pages
 
 from nss_tracker import (
     detection_pause,
@@ -2315,6 +2317,11 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
         # Issue #518: 大会の部屋なら見出しの印と戻り先を大会ページにする。編集欄の大会の選択肢
         tournament_link = tournament_pages.room_link_label(conn, row)
         tournament_choices = tournament_pages.tournament_choices(conn)
+        # Issue #528: 部屋のメンバー(表示と編集欄の初期値)
+        members = room_member_db.fetch_room_members(conn, room_id)
+        members_form = room_setup_pages.members_form_context(
+            conn, room_setup_pages.rows_from_members(members) or room_setup_pages.empty_rows()
+        )
     finally:
         conn.close()
     goal_counts: dict[int, int] = {}
@@ -2351,7 +2358,10 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
         # スコアのある試合・中断した試合が無い部屋では、まとめにその項目を出さない
         "goals_for_against": f"{goals_for}-{goals_against}" if scored_match_count else None,
         "interrupted_count": sum(1 for match in matches if match["interrupted"]),
-        "run_chart": _build_room_run_chart([match["result"] for match in matches]),
+        # Issue #528: 設定画面で作った直後の部屋は試合が0件
+        "run_chart": _build_room_run_chart([match["result"] for match in matches]) if matches else None,
+        "members": members,
+        **members_form,
         "goal_ranking": _build_room_goal_ranking(goal_rows),
         # 編集欄の初期値。開始時刻は入力済みの値だけを入れ、自動の場合は空欄にする
         "edit_started_at": (
@@ -2605,30 +2615,6 @@ def create_app(db_path: Path) -> FastAPI:
         context = {"admin_css_version": _static_asset_version("admin.css")}
         return _TEMPLATES.TemplateResponse(request, "admin_shutdown_done.html", context)
 
-    @app.post("/admin/private-room/new")
-    def admin_new_private_room():
-        """「新しい専用部屋を始める」(Issue #506、モジュールdocstring参照)。
-
-        設定フォーム(POST /admin)とは別の操作にする。設定を送るたびに部屋が分かれないようにするため。
-        """
-        if get_room_type() != "private":
-            _logger.warning("設定画面(/admin)の「新しい専用部屋を始める」を拒否しました: 専用部屋を選んでいません")
-            return RedirectResponse(f"/admin?error={quote('専用部屋を選んでいるときだけ使えます。')}", status_code=303)
-        if private_room.get_tournament_selection() is not None:
-            # Issue #519: 大会の部屋は/adminの部屋の選択(新しい部屋/続き)で決める
-            _logger.warning("設定画面(/admin)の「新しい専用部屋を始める」を拒否しました: 大会の部屋を選んでいます")
-            message = "大会の部屋を選んでいる間は使えません。部屋の選択で「新しい部屋」を選んでください。"
-            return RedirectResponse(f"/admin?error={quote(message)}", status_code=303)
-        if match_activity.is_in_progress():
-            _logger.warning("設定画面(/admin)の「新しい専用部屋を始める」を拒否しました: 試合の処理中です")
-            return RedirectResponse(
-                f"/admin?error={quote('試合の処理中は新しい専用部屋を始められません。試合が終わってから押してください。')}",
-                status_code=303,
-            )
-        if private_room.request_new_room():
-            _logger.info("設定画面(/admin)から新しい専用部屋を始めました(次に記録する専用部屋の試合から新しい部屋になります)")
-        return RedirectResponse("/admin?status=new_private_room", status_code=303)
-
     def _apply_tournament_selection(
         room_mode: str, tournament_id: str, tournament_room: str, rendered: str
     ) -> Optional[str]:
@@ -2660,6 +2646,23 @@ def create_app(db_path: Path) -> FastAPI:
         private_room.set_tournament_selection(selection)
         _logger.info("設定画面(/admin)から大会の部屋の選択を変えました: %s -> %s", current_value, submitted)
         return None
+
+    def _needs_room_setup(
+        room_type_before: Optional[str], selection_before: Optional[private_room.TournamentSelection]
+    ) -> bool:
+        """/adminの送信後に部屋の設定画面へ移るか(Issue #528、room_setup_pages.py参照)。
+
+        専用部屋を選んでいて、起動時の確認がまだのとき・野良から専用部屋へ切り替えたとき・
+        部屋の種類を変えたときに移る。大会の部屋は「新しい部屋」のときだけで、「続き」では移らない。
+        """
+        if get_room_type() != "private":
+            return False
+        selection = private_room.get_tournament_selection()
+        if selection is not None and selection.room_id is not None:
+            return False
+        if not startup_gate.is_confirmed() or room_type_before != "private":
+            return True
+        return selection != selection_before
 
     @app.post("/admin")
     def admin_update(
@@ -2738,6 +2741,9 @@ def create_app(db_path: Path) -> FastAPI:
             # 上げた場合にこの変更自体の記録が消えないようにするため
             logging.getLogger("nss_tracker").setLevel(get_log_level())
 
+        # Issue #528: 部屋の設定画面へ移るかを決めるため、反映前の状態を覚えておく
+        room_type_before = get_room_type()
+        selection_before = private_room.get_tournament_selection()
         if room_type and room_type == room_type_rendered and get_room_type() != room_type_rendered:
             # Issue #506: ページを開いた後に、ランクを賭けた試合の検知で設定が自動で野良へ
             # 切り替わっている(private_room.notify_ranked_match)。選択欄を触っていないのに
@@ -2770,6 +2776,11 @@ def create_app(db_path: Path) -> FastAPI:
             params = "&".join(f"{key}={quote(message)}" for key, message in field_errors.items())
             return RedirectResponse(f"/admin?{params}", status_code=303)
 
+        if room_type and _needs_room_setup(room_type_before, selection_before):
+            # Issue #528: 専用部屋を始めるときは部屋の設定画面へ移る。起動時の起動確認(OBS・YouTubeへの
+            # 接続)は、そこで「部屋を作成」を押したときに行う
+            _logger.info("設定画面(/admin)から部屋の設定画面へ移ります")
+            return RedirectResponse("/private-rooms/new", status_code=303)
         if startup_gate.is_confirmed():
             return RedirectResponse("/admin?status=updated", status_code=303)
         try:
@@ -2983,6 +2994,9 @@ def create_app(db_path: Path) -> FastAPI:
         }
         return _TEMPLATES.TemplateResponse(request, "match_entry_done.html", context)
 
+    # Issue #528: 部屋の設定画面。/private-rooms/{room_id}より先に登録する("new"を部屋のidとして扱わないため)
+    room_setup_pages.register_routes(app, db_path, _TEMPLATES, _static_asset_version, _connect)
+
     @app.get("/private-rooms")
     def private_rooms(request: Request):
         """専用部屋の一覧(Issue #509)。ブラウザで見るだけのページで、自動更新はしない。"""
@@ -3067,6 +3081,46 @@ def create_app(db_path: Path) -> FastAPI:
         _logger.warning("専用部屋(private_rooms.id=%d)の%sを拒否しました: 試合の処理中です", room_id, action)
         message = f"試合の処理中は部屋を{action}られません。試合が終わってから操作してください。"
         return RedirectResponse(f"/private-rooms/{room_id}?error={quote(message)}", status_code=303)
+
+    @app.post("/private-rooms/{room_id}/members")
+    async def private_room_members_update(request: Request, room_id: int):
+        """部屋のメンバーを保存する(Issue #528)。誤りがあれば入力を残したまま同じページで知らせる。"""
+        form = await request.form()
+
+        def _error(message: str):
+            _logger.warning("専用部屋(private_rooms.id=%d)のメンバーを保存できませんでした: %s", room_id, message)
+            context = _build_private_room_context(db_path, room_id)
+            if context is None:
+                raise HTTPException(status_code=404, detail="専用部屋が見つかりません")
+            conn = _connect(db_path)
+            try:
+                context.update(room_setup_pages.members_form_context(conn, room_setup_pages.rows_from_form(form)))
+            finally:
+                conn.close()
+            context.update(
+                {
+                    "status": None,
+                    "error": None,
+                    "member_error": message,
+                    "private_rooms_css_version": _static_asset_version("private_rooms.css"),
+                }
+            )
+            return _TEMPLATES.TemplateResponse(request, "private_room.html", context)
+
+        try:
+            members = room_setup_pages.parse_members(form)
+        except PlayerInputError as exc:
+            return _error(str(exc))
+        conn = _connect(db_path)
+        try:
+            if fetch_private_room(conn, room_id) is None:
+                raise HTTPException(status_code=404, detail="専用部屋が見つかりません")
+            room_member_db.replace_room_members(conn, room_id, members)
+        except PlayerInputError as exc:
+            return _error(str(exc))
+        finally:
+            conn.close()
+        return RedirectResponse(f"/private-rooms/{room_id}?status=members_saved", status_code=303)
 
     @app.post("/private-rooms/{room_id}/split")
     def private_room_split(room_id: int, match_id: int = Form(...)):

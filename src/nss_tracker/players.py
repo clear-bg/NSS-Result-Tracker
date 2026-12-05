@@ -14,8 +14,8 @@ DBにもWebにも依存しない純粋な処理だけを置く(manual_match.py�
     名前・エイリアスをまたいで全体で重複させない。
 
 最高ランク:
-    両手・レッグバンドそれぞれに「帯+整数」(例: ∞45、S9)を持たせる。どちらか一方は
-    入力必須。並び順は帯の順(∞ > S > A > B > C > D > E)、同じ帯の中では数値の
+    両手・レッグバンドそれぞれに「帯+整数」(例: ∞45、S9)を持たせる。どちらも任意
+    (Issue #528で、専用部屋の設定画面から最高ランク無しで追加できるよう任意にした)。並び順は帯の順(∞ > S > A > B > C > D > E)、同じ帯の中では数値の
     大きい方が上(∞1はS9より上)。
 """
 
@@ -121,8 +121,6 @@ def parse_player_input(
     cleaned_name = clean_name(name)
     both_hands = parse_peak_rank(both_tier, both_value, "両手の最高ランク")
     leg_band = parse_peak_rank(leg_tier, leg_value, "レッグバンドの最高ランク")
-    if both_hands is None and leg_band is None:
-        raise PlayerInputError("両手・レッグバンドのどちらかの最高ランクを入力してください。")
     cleaned_memo = memo.strip()
     if len(cleaned_memo) > MEMO_MAX_LENGTH:
         raise PlayerInputError(f"メモは{MEMO_MAX_LENGTH}文字以内にしてください。")

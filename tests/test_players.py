@@ -36,9 +36,10 @@ def test_parse_player_input_accepts_one_rank_only():
     assert parsed == PlayerInput("Taro", None, PeakRank("S", 9), None)
 
 
-def test_parse_player_input_requires_at_least_one_rank():
-    with pytest.raises(PlayerInputError, match="どちらか"):
-        player_rules.parse_player_input(name="Taro", both_tier="", both_value="", leg_tier="", leg_value="", memo="")
+def test_parse_player_input_allows_no_rank():
+    """Issue #528: 専用部屋の設定画面から最高ランク無しで追加できるよう、どちらも任意にした。"""
+    parsed = player_rules.parse_player_input(name="Taro", both_tier="", both_value="", leg_tier="", leg_value="", memo="")
+    assert parsed == PlayerInput("Taro", None, None, None)
 
 
 @pytest.mark.parametrize(
@@ -168,11 +169,14 @@ def test_delete_alias_requires_matching_player():
     assert player_db.fetch_player(conn, taro).aliases == ()
 
 
-def test_schema_rejects_player_without_any_rank():
+def test_schema_allows_player_without_any_rank():
+    """Issue #528: 最高ランクはどちらも任意。帯と数値の片方だけは引き続き弾く。"""
     conn = connect(":memory:")
+    conn.execute("INSERT INTO players (name, name_key, created_at, updated_at) VALUES ('x', 'x', 'now', 'now')")
     with pytest.raises(Exception):
         conn.execute(
-            "INSERT INTO players (name, name_key, created_at, updated_at) VALUES ('x', 'x', 'now', 'now')"
+            "INSERT INTO players (name, name_key, both_rank_tier, created_at, updated_at) "
+            "VALUES ('y', 'y', 'S', 'now', 'now')"
         )
 
 
@@ -203,11 +207,11 @@ def test_players_page_creates_player_and_keeps_sort(client):
 def test_players_page_shows_error_and_keeps_input(client):
     test_client, _ = client
     response = test_client.post(
-        "/players", data={"name": "Taro", "both_tier": "", "both_value": "", "leg_tier": "", "leg_value": ""}
+        "/players", data={"name": "Taro", "both_tier": "∞", "both_value": "", "leg_tier": "", "leg_value": ""}
     )
 
     assert response.status_code == 400
-    assert "どちらかの最高ランク" in response.text
+    assert "両手の最高ランクの数値を入力してください" in response.text
     assert 'value="Taro"' in response.text
     assert '<form class="pl-edit-form pl-add-form" id="pl-add-form" method="post" action="/players">' in response.text
 

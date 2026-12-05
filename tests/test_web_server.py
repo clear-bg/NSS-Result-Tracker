@@ -2645,7 +2645,8 @@ def test_admin_post_room_type_updates_without_persisting_to_env(admin_client: Te
     response = admin_client.post("/admin", data=_admin_form_data(room_type="private"))
 
     assert response.status_code == 200
-    assert response.url.path == "/admin"
+    # Issue #528: 専用部屋を選ぶと部屋の設定画面へ移る
+    assert response.url.path == "/private-rooms/new"
     assert "ROOM_TYPE" not in os.environ
 
     follow_up = admin_client.get("/admin")
@@ -5073,34 +5074,13 @@ def test_admin_shutdown_post_requests_shutdown_and_logs_once(tmp_path: Path, cap
 # --- Issue #506: 専用部屋の区切り ---
 
 
-def test_admin_new_private_room_requests_new_room(admin_client: TestClient, monkeypatch):
+def test_admin_new_private_room_button_opens_setup_page(admin_client: TestClient, monkeypatch):
+    """Issue #528: 「新しい専用部屋を始める」は部屋の設定画面を開く(部屋はそこで作る)。"""
     monkeypatch.setattr("nss_tracker.config._current_room_type", "private")
-    monkeypatch.setattr(match_activity, "_in_progress", False)
 
-    response = admin_client.post("/admin/private-room/new")
+    text = admin_client.get("/admin").text
 
-    assert response.url.params["status"] == "new_private_room"
-    assert private_room.is_new_room_requested() is True
-
-
-def test_admin_new_private_room_is_rejected_while_match_in_progress(admin_client: TestClient, monkeypatch):
-    monkeypatch.setattr("nss_tracker.config._current_room_type", "private")
-    monkeypatch.setattr(match_activity, "_in_progress", True)
-
-    response = admin_client.post("/admin/private-room/new")
-
-    assert response.url.params["error"]
-    assert private_room.is_new_room_requested() is False
-
-
-def test_admin_new_private_room_is_rejected_when_not_private(admin_client: TestClient, monkeypatch):
-    monkeypatch.setattr("nss_tracker.config._current_room_type", "random")
-    monkeypatch.setattr(match_activity, "_in_progress", False)
-
-    response = admin_client.post("/admin/private-room/new")
-
-    assert response.url.params["error"]
-    assert private_room.is_new_room_requested() is False
+    assert 'id="new-private-room-form" method="get" action="/private-rooms/new"' in text
 
 
 def test_api_private_room_status(admin_client: TestClient, monkeypatch):
@@ -5148,5 +5128,5 @@ def test_admin_page_shows_new_private_room_button(admin_client: TestClient, monk
 
     text = admin_client.get("/admin").text
 
-    assert 'action="/admin/private-room/new"' in text
+    assert 'action="/private-rooms/new"' in text
     assert 'name="room_type_rendered" value="private"' in text

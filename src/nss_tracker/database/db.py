@@ -89,6 +89,7 @@ from nss_tracker.config import (
 )
 from nss_tracker import manual_match, private_room, rank_estimate
 from nss_tracker.database import players as player_db
+from nss_tracker.database import room_members as room_member_db
 from nss_tracker.database import tournaments as tournament_db
 from nss_tracker.detection.vs_rank import SlotRank
 from nss_tracker.state.match_state import MatchResult
@@ -222,6 +223,7 @@ CREATE TABLE IF NOT EXISTS private_rooms (
     tournament_kind TEXT CHECK (tournament_kind IS NULL OR tournament_kind IN ('practice', 'main')),
                                      -- 大会の部屋の区分(練習/本番)。tournament_idと両方NULLか両方非NULL
     stage_name TEXT,                -- 本番の段階名(予選リーグ等、任意)
+    setup_at TEXT,                  -- Issue #528: 部屋の設定画面で作った時刻。NULLなら試合の保存時に自動で作った部屋
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -621,6 +623,16 @@ def _migrate_private_rooms_add_tournament(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _migrate_private_rooms_add_setup_at(conn: sqlite3.Connection) -> None:
+    """Issue #528: private_roomsに部屋の設定画面で作った時刻(setup_at)を足す。既存の部屋はNULL。"""
+    columns = {c["name"] for c in conn.execute("PRAGMA table_info(private_rooms)").fetchall()}
+    if "setup_at" in columns:
+        return
+    logger.info("private_roomsテーブルに部屋の設定画面で作った時刻の列を追加しています")
+    conn.execute("ALTER TABLE private_rooms ADD COLUMN setup_at TEXT")
+    conn.commit()
+
+
 def _team_rank_diffs(conn: sqlite3.Connection) -> dict[int, Optional[int]]:
     """vs_slot_ranksから試合ごとの合計ランク差(rank_estimate.team_rank_diff)を求める。"""
     slots: dict[int, dict[str, list]] = {}
@@ -747,6 +759,9 @@ def connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     # Issue #518: 大会(エントリー等)も別モジュールが自分のテーブルを持つ
     tournament_db.ensure_schema(conn)
     _migrate_private_rooms_add_tournament(conn)
+    _migrate_private_rooms_add_setup_at(conn)
+    # Issue #528: 専用部屋のメンバー
+    room_member_db.ensure_schema(conn)
     logger.info("DBに接続しました: %s", Path(db_path).resolve())
     return conn
 
@@ -1130,6 +1145,51 @@ def _create_private_room(
     return cursor.lastrowid
 
 
+def create_private_room_from_setup(
+    conn: sqlite3.Connection,
+    session_id: Optional[int],
+    *,
+    title: Optional[str],
+    host_name: Optional[str],
+    members: list["room_member_db.MemberInput"],
+    tournament: Optional["private_room.TournamentSelection"] = None,
+) -> int:
+    """部屋の設定画面(/private-rooms/new、Issue #528)から部屋を作り、idを返す。
+
+    メンバーの入力に誤りがあればPlayerInputErrorで、その場合は部屋を作らない。
+    以後の専用部屋の試合はこの部屋に入る(普通の専用部屋はprivate_room.set_active_room、
+    大会の新しい部屋はprivate_room.bind_tournament_roomで選択に書き戻す)。
+    """
+    # メンバーを先に検証する(誤りがあれば部屋を作らない)
+    room_member_db.validate_room_members(conn, members)
+    if tournament is not None:
+        room_id = _create_private_room(
+            conn, session_id, tournament_id=tournament.tournament_id, tournament_kind=tournament.kind
+        )
+    else:
+        room_id = _create_private_room(conn, session_id)
+    now = now_jst().isoformat()
+    conn.execute(
+        "UPDATE private_rooms SET title = ?, host_name = ?, setup_at = ?, updated_at = ? WHERE id = ?",
+        (title, host_name, now, now, room_id),
+    )
+    conn.commit()
+    room_member_db.replace_room_members(conn, room_id, members)
+    if tournament is not None:
+        private_room.bind_tournament_room(room_id)
+    else:
+        private_room.set_active_room(room_id)
+    logger.info(
+        "部屋の設定画面から専用部屋を作りました: private_rooms.id=%d title=%s host_name=%s メンバー%d人%s",
+        room_id,
+        title,
+        host_name,
+        len(members),
+        f"(大会 tournaments.id={tournament.tournament_id} {tournament.kind})" if tournament is not None else "",
+    )
+    return room_id
+
+
 def _assign_private_room_for_new_match(conn: sqlite3.Connection, session_id: Optional[int]) -> int:
     """これから保存する専用部屋の試合の部屋を決める(Issue #506)。
 
@@ -1144,6 +1204,14 @@ def _assign_private_room_for_new_match(conn: sqlite3.Connection, session_id: Opt
     if selection is not None:
         return _assign_tournament_room(conn, session_id, selection)
     start_new = private_room.consume_new_room_request()
+    active_room_id = private_room.get_active_room()
+    if not start_new and active_room_id is not None:
+        # Issue #528: 部屋の設定画面で作った部屋(大会の部屋でないものだけ)
+        row = conn.execute(
+            "SELECT id FROM private_rooms WHERE id = ? AND tournament_id IS NULL", (active_room_id,)
+        ).fetchone()
+        if row is not None:
+            return row["id"]
     if not start_new:
         row = conn.execute(
             "SELECT m.private_room_id FROM matches m JOIN private_rooms r ON r.id = m.private_room_id "
@@ -1443,8 +1511,21 @@ def fetch_private_rooms(
 
 
 def fetch_private_room(conn: sqlite3.Connection, room_id: int) -> Optional[sqlite3.Row]:
-    """専用部屋1件を成績つきで返す(Issue #509)。記録対象の試合が無ければNone。"""
-    return conn.execute(_PRIVATE_ROOM_SUMMARY_SELECT + "WHERE r.id = ? GROUP BY r.id", (room_id,)).fetchone()
+    """専用部屋1件を成績つきで返す(Issue #509)。記録対象の試合が無ければNone。
+
+    Issue #528: 部屋の設定画面で作った部屋は、まだ試合が無くても返す(作った直後からメンバーを
+    直せるようにするため)。開始時刻の代わりに作った時刻を返す。
+    """
+    row = conn.execute(_PRIVATE_ROOM_SUMMARY_SELECT + "WHERE r.id = ? GROUP BY r.id", (room_id,)).fetchone()
+    if row is not None:
+        return row
+    return conn.execute(
+        "SELECT r.id, r.session_id, r.title, r.host_name, r.started_at, r.tournament_id, r.tournament_kind, "
+        "r.stage_name, r.created_at AS first_detected_at, NULL AS last_detected_at, 0 AS total, 0 AS win, "
+        "0 AS draw, 0 AS lose FROM private_rooms r WHERE r.id = ? AND r.setup_at IS NOT NULL "
+        "AND NOT EXISTS (SELECT 1 FROM matches WHERE private_room_id = r.id)",
+        (room_id,),
+    ).fetchone()
 
 
 def fetch_private_room_matches(conn: sqlite3.Connection, room_id: int) -> list[sqlite3.Row]:
@@ -1503,6 +1584,8 @@ def split_private_room(conn: sqlite3.Connection, room_id: int, from_match_id: in
             "UPDATE matches SET private_room_id = ? WHERE private_room_id = ? AND id >= ?",
             (new_room_id, room_id, from_match_id),
         ).rowcount
+        # Issue #528: 新しい部屋も同じメンバーで始める(入れ替わった人は部屋のページで直す)
+        room_member_db.copy_room_members(conn, room_id, new_room_id)
     logger.info(
         "専用部屋(private_rooms.id=%d)を分けました: matches.id=%d以降の%d試合を新しい部屋(private_rooms.id=%d)へ移しました",
         room_id,
@@ -1539,6 +1622,8 @@ def merge_private_rooms(conn: sqlite3.Connection, earlier_room_id: int, later_ro
             "UPDATE private_rooms SET title = ?, host_name = ?, updated_at = ? WHERE id = ?",
             (title, host_name, now_jst().isoformat(), earlier_room_id),
         )
+        # Issue #528: 後の部屋にしかいないメンバーを足す
+        room_member_db.merge_room_members(conn, earlier_room_id, later_room_id)
     logger.info(
         "専用部屋をつなげました: private_rooms.id=%d の%d試合を private_rooms.id=%d へ移しました"
         "(後の部屋の title=%s host_name=%s started_at=%s)",

@@ -19,6 +19,9 @@
   {% if tournament_link %}<div><span class="pr-tournament-badge">大会 {{ tournament_link.label }}</span></div>{% endif %}
   <div class="pr-detail-meta">{{ room.started_at }} 開始{% if room.host_name %}・主催 {{ room.host_name }}{% endif %}</div>
   {% if status == "saved" %}<p class="pr-message">保存しました。</p>{% endif %}
+  {% if status == "created" %}<p class="pr-message">部屋を作成しました。次の専用部屋の試合からこの部屋に記録します。</p>{% endif %}
+  {% if status == "created_and_confirmed" %}<p class="pr-message">部屋を作成しました。OBS Virtual Camera・OBS・YouTube連携への接続を開始します。</p>{% endif %}
+  {% if status == "members_saved" %}<p class="pr-message">メンバーを保存しました。</p>{% endif %}
   {% if status == "split" %}<p class="pr-message">部屋を分けました。{% if new_room_id %}<a href="/private-rooms/{{ new_room_id }}">新しい部屋を開く</a>{% endif %}</p>{% endif %}
   {% if status == "merged" %}<p class="pr-message">部屋をつなげました。</p>{% endif %}
   {% if error %}<p class="pr-message pr-message-error">{{ error }}</p>{% endif %}
@@ -91,6 +94,36 @@
   {% if interrupted_count %}<span>中断 <b>{{ interrupted_count }}</b></span>{% endif %}
 </div>
 
+{# Issue #528: 部屋のメンバー。編集欄は部屋の設定画面と同じ入力欄(_room_members_form.html) #}
+<section class="pr-section">
+  <div class="pr-detail-title">
+    <h2>メンバー</h2>
+    <button type="button" class="pr-edit-toggle" id="rm-edit-toggle" aria-expanded="{{ 'true' if member_error else 'false' }}" aria-controls="rm-edit-form">{{ "編集を閉じる" if member_error else "メンバーを編集" }}</button>
+  </div>
+  {% if member_error %}<p class="pr-message pr-message-error">{{ member_error }}</p>{% endif %}
+  {% if members %}
+  <div class="pr-table rm-member-list">
+    <div class="pr-table-inner pr-table-narrow">
+      <div class="pr-row pr-head"><span>#</span><span>プレイヤー名</span><span>ゲーム内の名前</span></div>
+      {% for member in members %}
+      <div class="pr-row">
+        <span class="pr-muted">{{ member.position }}</span>
+        <span>{{ member.player_name }}</span>
+        <span>{% if member.game_name %}{{ member.game_name }}{% if member.same_as_name %} <span class="pr-muted">(名前と同じ)</span>{% endif %}{% else %}<span class="pr-muted">未入力</span>{% endif %}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% else %}
+  <p class="pr-note">メンバーは入力されていません。</p>
+  {% endif %}
+  <form class="rm-form" id="rm-edit-form" method="post" action="/private-rooms/{{ room.id }}/members"{% if not member_error %} hidden{% endif %}>
+    {% include "_room_members_form.html" %}
+    <div class="rm-submit"><button type="submit" class="rm-create">メンバーを保存</button></div>
+  </form>
+</section>
+
+{% if matches %}
 <section class="pr-section">
   <h2>勝敗の並び</h2>
   <div class="pr-badges">
@@ -161,6 +194,9 @@
     </div>
   </div>
 </section>
+{% else %}
+<p class="pr-note">まだ試合はありません。</p>
+{% endif %}
 </div>
 <script>
 (function () {
@@ -202,6 +238,17 @@
   tournament.addEventListener("change", update);
   document.querySelectorAll('input[name="tournament_kind"]').forEach(function (radio) {
     radio.addEventListener("change", update);
+  });
+})();
+(function () {
+  // Issue #528: メンバーの編集欄は「メンバーを編集」を押したときだけ開く
+  var toggle = document.getElementById("rm-edit-toggle");
+  var form = document.getElementById("rm-edit-form");
+  toggle.addEventListener("click", function () {
+    var opening = form.hidden;
+    form.hidden = !opening;
+    toggle.textContent = opening ? "編集を閉じる" : "メンバーを編集";
+    toggle.setAttribute("aria-expanded", opening ? "true" : "false");
   });
 })();
 (function () {

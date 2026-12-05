@@ -43,6 +43,8 @@ logger = logging.getLogger("nss_tracker.private_room")
 
 _lock = threading.Lock()
 _new_room_requested = False
+# Issue #528: 部屋の設定画面で作った普通の専用部屋。以後の専用部屋の試合はこの部屋に入る
+_active_room_id: Optional[int] = None
 _auto_switched_at: Optional[datetime] = None
 
 
@@ -59,13 +61,33 @@ _tournament_selection: Optional[TournamentSelection] = None
 
 
 def request_new_room() -> bool:
-    """次の専用部屋の試合から新しい部屋にする。既に要求済みだった場合はFalseを返す。"""
-    global _new_room_requested
+    """次の専用部屋の試合から新しい部屋にする。既に要求済みだった場合はFalseを返す。
+
+    部屋の設定画面で作った部屋(set_active_room)も手放す。
+    """
+    global _new_room_requested, _active_room_id
     with _lock:
+        _active_room_id = None
         if _new_room_requested:
             return False
         _new_room_requested = True
         return True
+
+
+def set_active_room(room_id: int) -> None:
+    """部屋の設定画面で作った普通の専用部屋を、以後の専用部屋の試合の部屋にする(Issue #528)。
+
+    新しい部屋の要求は下ろす(この部屋がその「新しい部屋」にあたるため)。
+    """
+    global _new_room_requested, _active_room_id
+    with _lock:
+        _active_room_id = room_id
+        _new_room_requested = False
+
+
+def get_active_room() -> Optional[int]:
+    with _lock:
+        return _active_room_id
 
 
 def is_new_room_requested() -> bool:
