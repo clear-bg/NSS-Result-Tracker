@@ -64,6 +64,7 @@ from nss_tracker.config import (
     get_youtube_chat_dive_time_enabled,
 )
 from nss_tracker.database import db
+from nss_tracker.database import participants as participant_db
 from nss_tracker.detection.motion import BlackoutWatcher, StabilityMonitor, is_full_blackout
 from nss_tracker.detection.rank_ocr import (
     GAUGE_ROI_ENLARGED,
@@ -226,7 +227,8 @@ def _make_match_state_machine(fps: float) -> MatchStateMachine:
     rank_ocr_executor = ProcessPoolExecutor(max_workers=1)
     # Issue #397: ワーカープロセス側のOCRモデル読み込み(コールドスタート)を
     # 実際に必要になる前(=最初のVS画面確定)に前倒しで済ませておく
-    rank_ocr_executor.submit(_run_vs_screen_ocr, np.zeros((1080, 1920, 3), dtype=np.uint8))
+    # Issue #529: 名前タグの読み取り(専用部屋のみ)と同じOCRエンジンも読み込んでおく
+    rank_ocr_executor.submit(_run_vs_screen_ocr, np.zeros((1080, 1920, 3), dtype=np.uint8), True)
     goal_ocr_executor = ProcessPoolExecutor(max_workers=1)
     # Issue #327: ワーカープロセス側のPaddleOCRモデル読み込み(コールドスタート、
     # 実測3.8〜7秒程度)を、実際に必要になる前に前倒しで済ませておく。結果は使わず
@@ -326,7 +328,52 @@ def _record_match_result(conn: sqlite3.Connection, session_id: Optional[int], re
         # モジュールdocstring参照)
         db.save_vs_rank_snapshot(conn, session_id, [], [], None, None, result.detected_at)
 
+    if result.vs_mine_names or result.vs_opponent_names:
+        _record_participants(conn, match_id, result)
+
     return match_id
+
+
+def _record_participants(conn: sqlite3.Connection, match_id: int, result: MatchResult) -> None:
+    """Issue #529: 専用部屋でVS画面の名前タグから読んだ名前を出場者として記録し、割り当てた人をログに出す。
+
+    ランクを賭けた試合と判断されて野良として保存された試合では記録しない(知らない人の名前を
+    残さないため。名前を読む時点では、専用部屋の設定のまま野良へ移ったことが分からない)。
+    """
+    row = conn.execute("SELECT room_type FROM matches WHERE id = ?", (match_id,)).fetchone()
+    if row is None or row["room_type"] != "private":
+        logger.info(
+            "%d試合目 野良の試合として記録したため、VS画面の名前は記録しません: match_id=%d",
+            result.session_match_no,
+            match_id,
+        )
+        return
+    assignments = participant_db.save_match_participants(conn, match_id, result.vs_mine_names, result.vs_opponent_names)
+    player_names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM players")}
+    read_names = {"mine": result.vs_mine_names, "opponent": result.vs_opponent_names}
+
+    def _describe(side: str) -> str:
+        parts = []
+        for assignment in assignments:
+            if assignment.side != side:
+                continue
+            names = read_names[side]
+            read = names[assignment.slot] if assignment.slot < len(names) else None
+            if read is None:
+                parts.append("-")
+            elif assignment.player_id is None:
+                parts.append(f"{read}→未確定")
+            else:
+                parts.append(f"{read}→{player_names.get(assignment.player_id, assignment.player_id)}")
+        return "[" + ", ".join(parts) + "]"
+
+    logger.info(
+        "%d試合目 出場者を記録しました: match_id=%d mine=%s opponent=%s",
+        result.session_match_no,
+        match_id,
+        _describe("mine"),
+        _describe("opponent"),
+    )
 
 
 def _record_vs_screen_event(conn: sqlite3.Connection, session_id: Optional[int], event: VsScreenEvent) -> None:

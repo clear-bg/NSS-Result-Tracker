@@ -701,3 +701,72 @@ h1 {
 .rm-member-list .pr-row {
     grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr);
 }
+
+/* Issue #529: 試合ごとの出場者(試合の行の下) */
+.pr-participants {
+    display: grid;
+    gap: 2px;
+    padding: 0 14px 8px 62px;
+    font-size: 12px;
+    border-bottom: 1px solid #eef0f2;
+}
+
+.pr-match-row:has(+ .pr-participants) {
+    border-bottom: none;
+}
+
+.pr-participants-side {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    align-items: baseline;
+}
+
+.pr-participants-label {
+    min-width: 56px;
+    color: #666;
+}
+
+.pr-participant-unknown {
+    color: #999;
+}
+
+/* Issue #529: 大会の部屋の対戦の組み合わせ */
+.rs-heading {
+    margin: 18px 0 8px;
+    font-size: 15px;
+}
+
+.rs-row {
+    grid-template-columns: minmax(0, 1fr) 84px 96px;
+}
+
+.rs-check {
+    display: flex;
+    justify-content: center;
+}
+
+.rs-mine {
+    margin-left: 6px;
+    padding: 1px 6px;
+    font-size: 11px;
+    color: #fff;
+    background: #2a7ae2;
+    border-radius: 8px;
+}
+
+.rs-summary {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 4px 12px;
+    margin: 0 0 8px;
+    font-size: 14px;
+}
+
+.rs-summary dt {
+    color: #666;
+}
+
+.rs-summary dd {
+    margin: 0;
+}

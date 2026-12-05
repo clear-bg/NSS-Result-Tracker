@@ -192,6 +192,7 @@ from starlette.concurrency import run_in_threadpool
 
 from nss_tracker.database import tournaments as tournament_db
 from nss_tracker.tournaments import core as tournament_core
+from nss_tracker.database import participants as participant_db
 from nss_tracker.database import room_members as room_member_db
 from nss_tracker.players import PlayerInputError
 from nss_tracker.web import player_pages, room_setup_pages, tournament_pages
@@ -2301,6 +2302,23 @@ def _build_room_goal_ranking(goal_rows: list[sqlite3.Row]) -> list[dict]:
     return ranking
 
 
+def _room_match_participants(rows: list[sqlite3.Row]) -> Optional[dict]:
+    """部屋のページの試合の行に出す出場者(Issue #529)。名前を読んでいない試合はNone。
+
+    割り当てた人はプレイヤーの名前、未確定の人は読んだ名前(薄く「?」付き)、名前タグが
+    読めなかったスロットは出さない。
+    """
+    if not rows:
+        return None
+    sides: dict[str, list[dict]] = {"mine": [], "opponent": []}
+    for participant in rows:
+        if participant["player_name"] is not None:
+            sides[participant["side"]].append({"name": participant["player_name"], "assigned": True})
+        elif participant["read_name"]:
+            sides[participant["side"]].append({"name": participant["read_name"], "assigned": False})
+    return sides
+
+
 def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
     """専用部屋の個別ページ(/private-rooms/{id}、Issue #509/#511)の表示内容を組み立てる。
 
@@ -2322,6 +2340,18 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
         members_form = room_setup_pages.members_form_context(
             conn, room_setup_pages.rows_from_members(members) or room_setup_pages.empty_rows()
         )
+        # Issue #529: 試合ごとの出場者と、大会の部屋の対戦の組み合わせ
+        participant_rows = participant_db.fetch_room_participants(conn, room_id)
+        match_side_entries = participant_db.fetch_room_side_entry_names(conn, room_id)
+        side_entries: list[dict] = []
+        side_summary = None
+        if row["tournament_id"] is not None:
+            chosen = participant_db.fetch_room_side_entries(conn, room_id)
+            has_choice = bool(chosen["mine"] or chosen["opponent"])
+            side_entries = room_setup_pages.side_entry_rows(conn, row["tournament_id"], chosen if has_choice else None)
+            side_summary = {
+                side: [entry["label"] for entry in side_entries if entry[side]] for side in ("mine", "opponent")
+            }
     finally:
         conn.close()
     goal_counts: dict[int, int] = {}
@@ -2348,6 +2378,8 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
                 "score": f"{match['score_mine']}-{match['score_opponent']}" if has_score else None,
                 "goal_count": goal_counts.get(match["id"], 0),
                 "interrupted": bool(match["interrupted"]),
+                "participants": _room_match_participants(participant_rows.get(match["id"], [])),
+                "side_entries": match_side_entries.get(match["id"]),
             }
         )
     room = _private_room_summary(row)
@@ -2362,6 +2394,8 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
         "run_chart": _build_room_run_chart([match["result"] for match in matches]) if matches else None,
         "members": members,
         **members_form,
+        "side_entries": side_entries,
+        "side_summary": side_summary,
         "goal_ranking": _build_room_goal_ranking(goal_rows),
         # 編集欄の初期値。開始時刻は入力済みの値だけを入れ、自動の場合は空欄にする
         "edit_started_at": (
@@ -3013,6 +3047,7 @@ def create_app(db_path: Path) -> FastAPI:
         status: Optional[str] = None,
         error: Optional[str] = None,
         new_room: Optional[int] = None,
+        sides_error: Optional[str] = None,
     ):
         """専用部屋の個別ページ(Issue #509/#511)。"""
         context = _build_private_room_context(db_path, room_id)
@@ -3022,6 +3057,7 @@ def create_app(db_path: Path) -> FastAPI:
         context["status"] = status
         context["error"] = error
         context["new_room_id"] = new_room
+        context["sides_error"] = sides_error
         return _TEMPLATES.TemplateResponse(request, "private_room.html", context)
 
     @app.post("/private-rooms/{room_id}")
@@ -3116,11 +3152,33 @@ def create_app(db_path: Path) -> FastAPI:
             if fetch_private_room(conn, room_id) is None:
                 raise HTTPException(status_code=404, detail="専用部屋が見つかりません")
             room_member_db.replace_room_members(conn, room_id, members)
+            # Issue #529: ゲーム内の名前が増えた・直ったら、まだ誰か決まっていない出場者を割り当て直す
+            participant_db.reassign_room(conn, room_id)
         except PlayerInputError as exc:
             return _error(str(exc))
         finally:
             conn.close()
         return RedirectResponse(f"/private-rooms/{room_id}?status=members_saved", status_code=303)
+
+    @app.post("/private-rooms/{room_id}/sides")
+    async def private_room_sides_update(request: Request, room_id: int):
+        """大会の部屋の対戦の組み合わせを保存し、未確定の出場者を割り当て直す(Issue #529)。"""
+        form = await request.form()
+        conn = _connect(db_path)
+        try:
+            row = fetch_private_room(conn, room_id)
+            if row is None or row["tournament_id"] is None:
+                raise HTTPException(status_code=404, detail="大会の部屋が見つかりません")
+            try:
+                sides = room_setup_pages.parse_side_entries(conn, row["tournament_id"], form)
+            except room_setup_pages.SideEntryError as exc:
+                _logger.warning("専用部屋(private_rooms.id=%d)の対戦の組み合わせを保存できませんでした: %s", room_id, exc)
+                return RedirectResponse(f"/private-rooms/{room_id}?sides_error={quote(str(exc))}", status_code=303)
+            participant_db.replace_room_side_entries(conn, room_id, sides["mine"], sides["opponent"])
+            participant_db.reassign_room(conn, room_id)
+        finally:
+            conn.close()
+        return RedirectResponse(f"/private-rooms/{room_id}?status=sides_saved", status_code=303)
 
     @app.post("/private-rooms/{room_id}/split")
     def private_room_split(room_id: int, match_id: int = Form(...)):

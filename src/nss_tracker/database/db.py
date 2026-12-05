@@ -88,6 +88,7 @@ from nss_tracker.config import (
     is_allowed_player,
 )
 from nss_tracker import manual_match, private_room, rank_estimate
+from nss_tracker.database import participants as participant_db
 from nss_tracker.database import players as player_db
 from nss_tracker.database import room_members as room_member_db
 from nss_tracker.database import tournaments as tournament_db
@@ -206,6 +207,8 @@ CREATE TABLE IF NOT EXISTS matches (
     private_room_id INTEGER REFERENCES private_rooms(id), -- 専用部屋の試合が属する部屋。Issue #506。
                                      -- 野良の試合はNULL。保存時点の「現在の部屋」へ割り当てる
                                      -- (_assign_private_room_for_new_match参照)
+    vs_detected_at TEXT,            -- VS画面を確定した時刻(ISO8601, JST)。Issue #529。部屋の開始時刻の
+                                     -- 表示に使う。VS画面を見逃した試合・Issue #529より前の試合はNULL
     created_at TEXT NOT NULL,       -- レコード作成時刻(ISO8601, JST)
     updated_at TEXT NOT NULL        -- レコード最終更新時刻(ISO8601, JST)
 );
@@ -605,6 +608,16 @@ def _migrate_matches_add_private_room_id(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _migrate_matches_add_vs_detected_at(conn: sqlite3.Connection) -> None:
+    """Issue #529: 既存DBファイルのmatchesテーブルにvs_detected_at列を追加する(既存行はNULL)。"""
+    columns = {c["name"] for c in conn.execute("PRAGMA table_info(matches)").fetchall()}
+    if "vs_detected_at" in columns:
+        return
+    logger.info("matchesテーブルにvs_detected_at列を追加しています")
+    conn.execute("ALTER TABLE matches ADD COLUMN vs_detected_at TEXT")
+    conn.commit()
+
+
 def _migrate_private_rooms_add_tournament(conn: sqlite3.Connection) -> None:
     """Issue #518: private_roomsに大会との紐付け(tournament_id・tournament_kind・stage_name)を足す。
 
@@ -754,6 +767,7 @@ def connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     _migrate_matches_add_rank_after_estimate(conn)
     _migrate_matches_add_interrupted_and_score(conn)
     _migrate_matches_add_private_room_id(conn)
+    _migrate_matches_add_vs_detected_at(conn)
     # Issue #517: プレイヤーDB(専用部屋・大会の名簿)は別モジュールが自分のテーブルを持つ
     player_db.ensure_schema(conn)
     # Issue #518: 大会(エントリー等)も別モジュールが自分のテーブルを持つ
@@ -762,6 +776,8 @@ def connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     _migrate_private_rooms_add_setup_at(conn)
     # Issue #528: 専用部屋のメンバー
     room_member_db.ensure_schema(conn)
+    # Issue #529: 試合ごとの出場者・大会の部屋の対戦の組み合わせ
+    participant_db.ensure_schema(conn)
     logger.info("DBに接続しました: %s", Path(db_path).resolve())
     return conn
 
@@ -1079,6 +1095,9 @@ def save_match_result(conn: sqlite3.Connection, match: MatchResult, session_id: 
 
     Issue #506: 専用部屋の試合は、保存時点の「現在の部屋」へ割り当てる
     (_assign_private_room_for_new_match参照)。
+
+    Issue #529: VS画面を確定した時刻(match.vs_detected_at)も保存する。VS画面で読んだ名前
+    (出場者)はこの後でmain.pyがsave_match_participants()で保存する。
     """
     _maybe_correct_previous_match_rank_after(conn, match.rank_before)
     rank_staked = bool(match.vs_mine_ranks and match.vs_mine_ranks[0].tier is not None) or (
@@ -1093,8 +1112,8 @@ def save_match_result(conn: sqlite3.Connection, match: MatchResult, session_id: 
         "INSERT INTO matches "
         "(session_id, detected_at, result, rank_before, rank_before_ocr, rank_after_ocr, "
         "mine_team_color, opponent_team_color, room_type, league_change_label_detected, "
-        "rank_staked, interrupted, score_mine, score_opponent, private_room_id, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "rank_staked, interrupted, score_mine, score_opponent, private_room_id, vs_detected_at, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             session_id,
             match.detected_at.isoformat(),
@@ -1111,6 +1130,7 @@ def save_match_result(conn: sqlite3.Connection, match: MatchResult, session_id: 
             match.score[0] if match.score is not None else None,
             match.score[1] if match.score is not None else None,
             private_room_id,
+            match.vs_detected_at.isoformat() if match.vs_detected_at is not None else None,
             now,
             now,
         ),
@@ -1472,7 +1492,7 @@ def update_match_fields(
 _PRIVATE_ROOM_SUMMARY_SELECT = """
     SELECT r.id, r.session_id, r.title, r.host_name, r.started_at,
            r.tournament_id, r.tournament_kind, r.stage_name,
-           MIN(m.detected_at) AS first_detected_at,
+           MIN(COALESCE(m.vs_detected_at, m.detected_at)) AS first_detected_at,
            MAX(m.detected_at) AS last_detected_at,
            COUNT(m.id) AS total,
            SUM(m.result = 'win') AS win,
@@ -1505,7 +1525,7 @@ def fetch_private_rooms(
     return conn.execute(
         _PRIVATE_ROOM_SUMMARY_SELECT
         + where
-        + "GROUP BY r.id ORDER BY COALESCE(r.started_at, MIN(m.detected_at)) DESC, r.id DESC",
+        + "GROUP BY r.id ORDER BY COALESCE(r.started_at, MIN(COALESCE(m.vs_detected_at, m.detected_at))) DESC, r.id DESC",
         params,
     ).fetchall()
 
@@ -1586,6 +1606,8 @@ def split_private_room(conn: sqlite3.Connection, room_id: int, from_match_id: in
         ).rowcount
         # Issue #528: 新しい部屋も同じメンバーで始める(入れ替わった人は部屋のページで直す)
         room_member_db.copy_room_members(conn, room_id, new_room_id)
+        # Issue #529: 大会の部屋の対戦の組み合わせも同じにする
+        participant_db.copy_room_side_entries(conn, room_id, new_room_id)
     logger.info(
         "専用部屋(private_rooms.id=%d)を分けました: matches.id=%d以降の%d試合を新しい部屋(private_rooms.id=%d)へ移しました",
         room_id,
@@ -1743,6 +1765,8 @@ def delete_match(conn: sqlite3.Connection, match_id: int) -> None:
     conn.execute("DELETE FROM goals WHERE match_id = ?", (match_id,))
     conn.execute("DELETE FROM vs_slot_ranks WHERE match_id = ?", (match_id,))
     conn.execute("DELETE FROM match_rank_warning_acks WHERE match_id = ?", (match_id,))
+    # Issue #529: 試合ごとの出場者
+    participant_db.delete_for_match(conn, match_id)
     conn.execute("DELETE FROM matches WHERE id = ?", (match_id,))
     conn.commit()
     logger.info("matches.id=%d を削除しました", match_id)
@@ -2343,6 +2367,9 @@ _MATCH_ID_COLUMNS = (
     ("goals", "match_id"),
     ("vs_slot_ranks", "match_id"),
     ("match_rank_warning_acks", "match_id"),
+    # Issue #529: 試合ごとの出場者(UNIQUE(match_id, side, slot)等も2段階の更新でぶつからない)
+    ("match_participants", "match_id"),
+    ("match_side_entries", "match_id"),
 )
 
 

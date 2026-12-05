@@ -21,7 +21,8 @@
   {% if status == "saved" %}<p class="pr-message">保存しました。</p>{% endif %}
   {% if status == "created" %}<p class="pr-message">部屋を作成しました。次の専用部屋の試合からこの部屋に記録します。</p>{% endif %}
   {% if status == "created_and_confirmed" %}<p class="pr-message">部屋を作成しました。OBS Virtual Camera・OBS・YouTube連携への接続を開始します。</p>{% endif %}
-  {% if status == "members_saved" %}<p class="pr-message">メンバーを保存しました。</p>{% endif %}
+  {% if status == "members_saved" %}<p class="pr-message">メンバーを保存しました。まだ誰か決まっていない出場者を割り当て直しました。</p>{% endif %}
+  {% if status == "sides_saved" %}<p class="pr-message">対戦の組み合わせを保存しました。まだ誰か決まっていない出場者を割り当て直しました。</p>{% endif %}
   {% if status == "split" %}<p class="pr-message">部屋を分けました。{% if new_room_id %}<a href="/private-rooms/{{ new_room_id }}">新しい部屋を開く</a>{% endif %}</p>{% endif %}
   {% if status == "merged" %}<p class="pr-message">部屋をつなげました。</p>{% endif %}
   {% if error %}<p class="pr-message pr-message-error">{{ error }}</p>{% endif %}
@@ -123,6 +124,29 @@
   </form>
 </section>
 
+{% if side_summary is not none %}
+{# Issue #529: 大会の部屋の対戦の組み合わせ。VS画面の名前を割り当てる候補を絞る #}
+<section class="pr-section">
+  <div class="pr-detail-title">
+    <h2>対戦の組み合わせ</h2>
+    {% if side_entries %}<button type="button" class="pr-edit-toggle" id="rs-edit-toggle" aria-expanded="{{ 'true' if sides_error else 'false' }}" aria-controls="rs-edit-form">{{ "編集を閉じる" if sides_error else "組み合わせを編集" }}</button>{% endif %}
+  </div>
+  {% if sides_error %}<p class="pr-message pr-message-error">{{ sides_error }}</p>{% endif %}
+  {% if side_entries %}
+  <dl class="rs-summary">
+    <dt>自チーム側</dt><dd>{{ side_summary.mine|join("、") if side_summary.mine else "（未設定: 自分のチームが決まっていないため全エントリーから探します）" }}</dd>
+    <dt>相手チーム側</dt><dd>{{ side_summary.opponent|join("、") if side_summary.opponent else "指定しない（自チーム側以外の全エントリーから探します）" }}</dd>
+  </dl>
+  <form class="rm-form" id="rs-edit-form" method="post" action="/private-rooms/{{ room.id }}/sides"{% if not sides_error %} hidden{% endif %}>
+    {% include "_room_sides_form.html" %}
+    <div class="rm-submit"><button type="submit" class="rm-create">組み合わせを保存</button></div>
+  </form>
+  {% else %}
+  <p class="pr-note">この大会にはまだエントリーがありません。</p>
+  {% endif %}
+</section>
+{% endif %}
+
 {% if matches %}
 <section class="pr-section">
   <h2>勝敗の並び</h2>
@@ -190,6 +214,17 @@
         <span class="pr-goal-cell">{{ match.goal_count }}{% if match.interrupted %}<span class="pr-tag-interrupted">中断</span>{% endif %}</span>
         <span class="pr-manage-only">{% if not loop.first %}<button type="submit" form="pr-split-form" name="match_id" value="{{ match.id }}" class="pr-split-button" data-confirm="1〜{{ match.no - 1 }}試合目と{{ match.no }}〜{{ matches|length }}試合目に分けます。{{ match.no }}試合目以降が新しい部屋になり、新しい部屋のタイトル・主催者・開始時刻は空欄で始まります。"{% if in_progress %} disabled{% endif %}>ここから分ける</button>{% endif %}</span>
       </div>
+      {% if match.participants %}
+      {# Issue #529: VS画面で読んだ出場者。未確定の人は読んだ名前を薄く「?」付きで出す #}
+      <div class="pr-participants">
+        {% for side, label in (("mine", "自チーム"), ("opponent", "相手")) %}
+        <div class="pr-participants-side">
+          <span class="pr-participants-label">{{ label }}{% if match.side_entries and match.side_entries[side] %}（{{ match.side_entries[side]|join("・") }}）{% endif %}</span>
+          {% for person in match.participants[side] %}<span class="{{ 'pr-participant' if person.assigned else 'pr-participant pr-participant-unknown' }}"{% if not person.assigned %} title="まだ誰か決まっていません(読んだ名前)"{% endif %}>{{ person.name }}{% if not person.assigned %}?{% endif %}</span>{% else %}<span class="pr-muted">－</span>{% endfor %}
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
       {% endfor %}
     </div>
   </div>
@@ -238,6 +273,20 @@
   tournament.addEventListener("change", update);
   document.querySelectorAll('input[name="tournament_kind"]').forEach(function (radio) {
     radio.addEventListener("change", update);
+  });
+})();
+(function () {
+  // Issue #529: 対戦の組み合わせの編集欄は「組み合わせを編集」を押したときだけ開く
+  var toggle = document.getElementById("rs-edit-toggle");
+  var form = document.getElementById("rs-edit-form");
+  if (!toggle || !form) {
+    return;
+  }
+  toggle.addEventListener("click", function () {
+    var opening = form.hidden;
+    form.hidden = !opening;
+    toggle.textContent = opening ? "編集を閉じる" : "組み合わせを編集";
+    toggle.setAttribute("aria-expanded", opening ? "true" : "false");
   });
 })();
 (function () {
