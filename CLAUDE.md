@@ -220,10 +220,28 @@ Nintendo Switch Sports「サッカー」のプレイ映像をキャプチャー�
 - **ゲーム内の名前はメンバーごとに持ち、エイリアスへは自動で登録しない**(毎回登録すると別の人と被りうるため)。既にその人のエイリアスかを表示し、まだなら「エイリアスに登録」を選べる。別のプレイヤーの名前・エイリアスになっている名前は注意として出し、登録はしない(メンバーには保存する)
 - 誤りとして弾くのは: 同じ人が2行(エイリアスで照合した場合も含む)・ゲーム内の名前の重なり・ゲーム内の名前だけでプレイヤー名が空欄。入力値を残したまま同じページで知らせる。検証をすべて済ませてから書き込む(誤りがあれば部屋もプレイヤーも作らない)
 - 照合の状態・確認の一覧は、ページに埋め込んだ名前・エイリアスの一覧(`name_lookup`)からブラウザで入力のたびに出し直す(照合キーはNFKC+小文字化で`players.name_key`に合わせる)。保存時はサーバー側でも同じ検証をする
-- 開始時刻は入力させない(空欄なら最初の試合の時刻を出す。VS画面の時刻を使うのは#529)。設定画面で作った部屋(`private_rooms.setup_at`が非NULL)は、まだ試合が無くても個別ページを開ける(作った時刻を開始時刻として出す)
+- 開始時刻は入力させない(空欄なら最初の試合のVS画面の時刻を出す、#529)。設定画面で作った部屋(`private_rooms.setup_at`が非NULL)は、まだ試合が無くても個別ページを開ける(作った時刻を開始時刻として出す)
 - 大会の新しい部屋は、メンバーを空欄のまま作れる(大会のエントリーのメンバーを候補にする、#530)
 - **部屋のページ**にメンバーの一覧と「メンバーを編集」(同じ入力欄、`POST /private-rooms/{id}/members`)を出す。時間が無いときにプレイヤー名だけで始め、ゲーム内の名前を後から足せるようにするため。部屋を分けると新しい部屋も同じメンバーで始まり、つなげると後の部屋にしかいない人を足す(ゲーム内の名前が重なる人は名前を空欄にする)
 - Enterキーで送信しない(入力途中で部屋を作ってしまわないように)
+
+### 試合ごとの出場者(VS画面の名前、Issue #529)
+
+専用部屋(大会の部屋を含む)では、VS画面の8人の名前タグを読み、部屋のメンバー等へ割り当てて試合ごとの出場者を記録する。検証は#520。読み取りは`detection/vs_name.py`、割り当て(DB/Webに依存しない)は`participants.py`、保存と候補の集め方は`database/participants.py`。
+
+- **専用部屋のときだけ読む。野良の試合では読まない**(使い道が無く、知らない人の名前を残すことになるため)。VS画面確定時に、ランクOCRと同じ別プロセス(`rank_ocr_executor`)で続けて1回だけ読む(`_run_vs_screen_ocr`の`read_names`)。自分のランクバッジを読めた試合(専用部屋の設定のまま野良へ移った試合)は読まず、野良として保存された試合は出場者を記録しない(`main.py`の`_record_participants`)
+- **ROI**は#520の検証で使った値(`config/detection.toml`の`[vs_name]`、ユーザーと確認済み)。名前の部分だけで、ランクバッジの有無による約40pxのずれとタグ右端のアイコンを含む広めの範囲。ランクバッジのある野良では自チーム側の左端にバッジの数字が少し入るが、名前を読むのは専用部屋だけなので問題にしない。確認用の画像は`scripts/generate_ocr_debug_images/vs_name.py`(`fixtures/ocr_debug/vs_name/`、ランクバッジのROIとはフォルダを分けた)。**Virtual Camera経由の実フレームでの精度は未確認**(実配信のログで確かめる)
+- **割り当て**: 8人の名前タグに候補を**重複なく**割り当てる(全体の距離の合計が最小になる組み合わせ、ハンガリー法)。距離は照合キー(NFKC・大文字/小文字を区別しない・空白を除く)どうしの編集距離を長い方の文字数で割った値
+  - **遠すぎるもの(`MAX_DISTANCE`=0.75を超えるもの)は割り当てない**。#520の素材(112人分)で、正しい候補との距離は1文字の名前を除いて最大0.71、正しくない候補で一番近いものでも0.83以上だったため、その間にした。この値で#520の素材は100人が正しく決まり、誤りは0件、12人が未確定(1文字の名前が別の漢字1文字に読まれた11人と、読めなかった1人)。1文字の名前は、誤読した形をOCR由来のエイリアスとして登録すれば(#530)次回から決まる
+  - **名前タグが読めなかった場合は、余った候補を入れずに未確定のまま残す**(根拠の無い割り当てを残さないため、ユーザーとの相談で決定)
+- **候補**: 普通の専用部屋は部屋のメンバー(両方の陣営で共通)、いなければプレイヤーDBの全員。照らし合わせる名前は、ゲーム内の名前があればそれとエイリアス、無ければプレイヤーの名前とエイリアス
+- **大会の部屋は対戦の組み合わせ(自チーム側・相手チーム側のエントリー)で候補を絞る**(ユーザー要望)。部屋の設定画面(大会の新しい部屋)と部屋のページで、部屋ごとに選ぶ(`private_room_side_entries`、2人タッグのためどちらも複数選べる)。自チーム側の既定は「自分のチーム」、相手チーム側は「指定しない」も選べ、そのときは自チーム側以外の全エントリーから探す。相手が変わったら新しい部屋にする運用。大会のエントリーに入っていない部屋のメンバーは両方の陣営の候補に足す
+- **記録**: `match_participants`(試合・陣営・スロット・読んだ名前・プレイヤー(未確定ならNULL)・`source`(`ocr`/`manual`、未確定ならNULL))。名前を読んだ試合は8行すべてを持つ。大会の部屋では、割り当てた人が属するエントリーから試合の陣営ごとのエントリー(`match_side_entries`)を決める
+- **割り当て直し**: 部屋のメンバー・対戦の組み合わせを保存したら、その部屋の試合の**まだ誰か決まっていない出場者だけ**を割り当て直す(`reassign_room`)。決まっている出場者は上書きしない(時間が無いときはプレイヤー名だけで部屋を作り、ゲーム内の名前を後から足すため)
+- **VS画面を確定した時刻**を`matches.vs_detected_at`に保存し、部屋の開始時刻が空欄のときは部屋の最初の試合のこの時刻を出す(無い試合は従来どおり結果を保存した時刻)
+- 部屋のページの試合の一覧に出場者を出す(未確定の人は読んだ名前を薄く「?」付き)。手で直す画面は#530
+- ログ: 読んだ名前(INFO、`nss_tracker.state`)と「読んだ名前→割り当てた人」(INFO、`main.py`)
+- プレイヤーを削除すると、出場者の割り当てだけを外す(読んだ名前は残す)。エントリーを削除すると、対戦の組み合わせ・試合の陣営のエントリーから外す。試合の削除・記録漏れ試合の追加(IDのずらし)は出場者も一緒に扱う
 
 ### プレイヤーDB(`/players`、Issue #517)
 
@@ -674,15 +692,16 @@ Issue #339(得点/アシスト・勝率ウィジェットの見た目見直し)�
 src/
 └── nss_tracker/
     ├── capture/            # ffmpegサブプロセス起動・生フレームの継続読み取り/バッファリング
-    ├── detection/          # 画像解析ロジック(banner.py: 勝敗バナー判定, rank_ocr.py: ランクOCR, motion.py: ピクセル差分監視, match_end.py: 「試合終了」バナー検知, matchmaking.py: VS画面検知, vs_rank.py: VS画面ランクOCR, team_color.py: チームカラー検知, virtual_camera.py: OBS仮想カメラのプレースホルダー画像検知, center_score.py: ゴール後の中央スコア表示の読み取り)
+    ├── detection/          # 画像解析ロジック(banner.py: 勝敗バナー判定, rank_ocr.py: ランクOCR, motion.py: ピクセル差分監視, match_end.py: 「試合終了」バナー検知, matchmaking.py: VS画面検知, vs_rank.py: VS画面ランクOCR, team_color.py: チームカラー検知, virtual_camera.py: OBS仮想カメラのプレースホルダー画像検知, center_score.py: ゴール後の中央スコア表示の読み取り, vs_name.py: VS画面の名前タグの読み取り)
     ├── detection_config.py # detection/配下のROI・色閾値をconfig/detection.tomlから読み込むローダー
     ├── state/              # 試合の状態遷移(バナー表示→ランクアニメ→確定→暗転→マッチング)の管理
-    ├── database/           # SQLiteへの読み書き(db.py: 試合・ゴール等, players.py: プレイヤーDB(Issue #517), tournaments.py: 大会・エントリー(Issue #518), room_members.py: 専用部屋のメンバー(Issue #528))
+    ├── database/           # SQLiteへの読み書き(db.py: 試合・ゴール等, players.py: プレイヤーDB(Issue #517), tournaments.py: 大会・エントリー(Issue #518), room_members.py: 専用部屋のメンバー(Issue #528), participants.py: 試合ごとの出場者(Issue #529))
     ├── obs_control.py      # obs-websocket経由のOBSシーン自動切り替え(Issue #83)
     ├── manual_match.py     # 記録漏れ試合の手動追加の入力検証・挿入位置の判定(Issue #489、DB/Webに依存しない純粋な処理)
     ├── match_activity.py   # 試合の処理中かどうかの検知ループ→Webへの受け渡し(Issue #489)
     ├── players.py          # プレイヤーDBの入力の検証・名前の照合キー・最高ランクの並び順(Issue #517、DB/Webに依存しない純粋な処理)
     ├── tournaments/        # 大会(core.py: 入力の検証・出場スタイル・チームの合計(Issue #518、DB/Webに依存しない)。大会ごとのコードもここに置く予定(Issue #522))
+    ├── participants.py     # VS画面で読んだ名前の出場者への割り当て(Issue #529、DB/Webに依存しない純粋な処理)
     ├── private_room.py     # 専用部屋の区切り(新しい部屋の要求・ランクを賭けた試合での野良への自動切り替え、Issue #506。設定画面で作った部屋、Issue #528)
     ├── rank_estimate.py    # 過去の試合からのランク推定値の計算(Issue #486、DB/Webに依存しない純粋な計算)
     ├── rank_warnings.py    # 手動入力されたランク値の矛盾検出(Issue #407、DB/Webに依存しない純粋な判定)
@@ -691,12 +710,12 @@ src/
     └── web/                # 配信画面向けダッシュボード(server.py: FastAPIアプリ, player_pages.py: プレイヤー管理ページ, tournament_pages.py: 大会一覧・大会ページ, room_setup_pages.py: 専用部屋の設定画面, runner.py: 別スレッドでのuvicorn起動, templates/: Jinja2テンプレート, static/: CSS等の静的ファイル)
 ```
 
-- `detection/`は当面`banner.py` / `rank_ocr.py` / `motion.py` / `league_change.py` / `goal.py` / `match_end.py` / `matchmaking.py` / `vs_rank.py` / `team_color.py` / `virtual_camera.py` / `center_score.py`のフラット構成とする。追加OCRなど将来の機能追加が必要になった段階で、その都度サブディレクトリに整理し直してよい(先回りして細分化しない)
+- `detection/`は当面`banner.py` / `rank_ocr.py` / `motion.py` / `league_change.py` / `goal.py` / `match_end.py` / `matchmaking.py` / `vs_rank.py` / `team_color.py` / `virtual_camera.py` / `center_score.py` / `vs_name.py`のフラット構成とする。追加OCRなど将来の機能追加が必要になった段階で、その都度サブディレクトリに整理し直してよい(先回りして細分化しない)
 
 ### 検知パラメータ(ROI・色閾値)のconfig化
 
-- `detection/`配下の各モジュール(上記11ファイル全て)が持つROI・HSV色閾値・ピクセル差分閾値、および`state/match_state.py`の検知閾値は、ルート直下`config/detection.toml`(git追跡対象、デフォルト値入り)から読み込む。読み込みは`src/nss_tracker/detection_config.py`の`get_detection_value(section, key, default)`が担当し、各モジュールのモジュールレベル定数の初期化時に1回呼ばれる
-- `config/detection.toml`はモジュールごとに`[banner]` / `[rank_ocr]` / `[league_change]` / `[goal]` / `[motion]` / `[matchmaking]` / `[vs_rank]` / `[team_color]` / `[match_end]` / `[center_score]` / `[match_state]`のテーブルを持つ。ファイル自体が無い、またはテーブル・キーが無い場合は各モジュール側のPythonデフォルト値(=元々ハードコードされていた値)にフォールバックする
+- `detection/`配下の各モジュール(上記12ファイル全て)が持つROI・HSV色閾値・ピクセル差分閾値、および`state/match_state.py`の検知閾値は、ルート直下`config/detection.toml`(git追跡対象、デフォルト値入り)から読み込む。読み込みは`src/nss_tracker/detection_config.py`の`get_detection_value(section, key, default)`が担当し、各モジュールのモジュールレベル定数の初期化時に1回呼ばれる
+- `config/detection.toml`はモジュールごとに`[banner]` / `[rank_ocr]` / `[league_change]` / `[goal]` / `[motion]` / `[matchmaking]` / `[vs_rank]` / `[team_color]` / `[vs_name]` / `[match_end]` / `[center_score]` / `[match_state]`のテーブルを持つ。ファイル自体が無い、またはテーブル・キーが無い場合は各モジュール側のPythonデフォルト値(=元々ハードコードされていた値)にフォールバックする
   - Issue #388以前は`state/match_state.py`の`DEFAULT_BANNER_CONFIRM_FRAMES`等のフレーム数系デフォルト値を対象外としていた(`main.py`が実際のfpsに応じて動的に再計算して上書きするため、素の値を外に出すと二重管理になるという理由、Issue #49参照)。Issue #388でこれらのデバウンス閾値をすべて実時間(秒)ベースに変更し、fps依存の再計算自体が不要になったため、この除外は撤廃し`[match_state]`の対象に含めた(下記「MatchStateMachineのデバウンス閾値」節参照)。`StabilityMonitor`(ピクセル差分ベースの安定監視、Issue #388の対象外)の`stable_frames_required`は引き続き`main.py`側でfpsに応じて計算しており対象外のまま
 - fixture実測に基づく閾値決定の根拠コメントは、詳細を失わないよう各detectionモジュールのPython定数側に残す(config/detection.toml側は簡潔なコメントのみ)
 - 将来キャプチャ以外のカテゴリの設定が増えた場合も、`config/`配下に種別ごとのファイルを追加していく想定(例: 将来`config/xxx.toml`)。デバイス名・解像度(Issue #30)は値がシンプルなKEY=VALUEで足りるため、従来どおり`.env`(`config.py`)で扱う
