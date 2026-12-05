@@ -1121,11 +1121,9 @@ def test_run_switches_room_type_to_random_after_saving_interrupted_private_match
         def set_in_match(self, in_match):
             pass
 
-    conn = sqlite3.connect(":memory:")
+    # Issue #530: 専用部屋の試合はゴールの結び付けの列(goals)も使うため、マイグレーション込みで作る
+    conn = db.connect(":memory:")
     try:
-        conn.row_factory = sqlite3.Row
-        conn.executescript(db._SCHEMA)
-        conn.commit()
         session_id = db.create_session(conn)
         main.run(
             _FakeReader(),

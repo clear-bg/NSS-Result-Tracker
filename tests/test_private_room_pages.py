@@ -210,12 +210,18 @@ def test_run_chart_single_match_and_label_thinning():
 
 
 def test_goal_ranking_counts_goals_and_assists_and_skips_missing_names():
-    rows = [
-        {"scorer_name": "A", "assist_name": "B"},
-        {"scorer_name": "A", "assist_name": None},
-        {"scorer_name": "B", "assist_name": "C"},
-        {"scorer_name": None, "assist_name": None},
-    ]
+    def _row(scorer, assist):
+        # Issue #530: プレイヤーに結び付いていないゴール(読んだ名前ごとに数える)
+        return {
+            "scorer_name": scorer,
+            "assist_name": assist,
+            "scorer_player_id": None,
+            "scorer_player_name": None,
+            "assist_player_id": None,
+            "assist_player_name": None,
+        }
+
+    rows = [_row("A", "B"), _row("A", None), _row("B", "C"), _row(None, None)]
 
     ranking = _build_room_goal_ranking(rows)
 
