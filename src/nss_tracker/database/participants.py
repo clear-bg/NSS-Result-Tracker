@@ -41,6 +41,11 @@
 (resolve_room_name)。直すときに、読んだ名前を選んだ人のOCR由来のエイリアスとして登録できる
 (呼び出し元がplayers.add_aliasで行う)。
 
+**出場メンバー(Issue #536)**: 大会の部屋で最初の出場メンバー・交代を記録している場合は、
+試合の時点の出場メンバー(database/lineups.py)に候補を絞る(チームごと。出場メンバーを決めて
+いないチームは絞らない)。最初の出場メンバーがまだ無ければ、部屋の最初の試合で4人とも決まった
+チームの出場者をそれにする。
+
 スキーマの作成はdb.connect()がensure_schema()を呼んで行う。このモジュールはdb.pyを
 importしない(循環importを避けるため)。
 """
@@ -50,6 +55,7 @@ import sqlite3
 from typing import Optional
 
 from nss_tracker import participants as participant_rules
+from nss_tracker.database import lineups as lineup_db
 from nss_tracker.database import room_members as room_member_db
 from nss_tracker.database import tournaments as tournament_db
 from nss_tracker.participants import Assignment, Candidate, Tag
@@ -205,6 +211,38 @@ def _entry_members(conn: sqlite3.Connection, tournament_id: int) -> dict[int, li
     return members
 
 
+def resolve_side_entries(
+    conn: sqlite3.Connection, tournament_id: int, chosen: dict[str, list[int]]
+) -> dict[str, list[int]]:
+    """選んだ対戦の組み合わせから、陣営ごとに候補にするエントリーを決める(モジュールdocstring参照)。"""
+    entry_members = _entry_members(conn, tournament_id)
+    mine_entries = [entry_id for entry_id in chosen.get("mine", []) if entry_id in entry_members]
+    if not mine_entries:
+        mine_entries = [
+            row[0]
+            for row in conn.execute(
+                "SELECT id FROM tournament_entries WHERE tournament_id = ? AND is_mine = 1", (tournament_id,)
+            )
+        ]
+    opponent_entries = [entry_id for entry_id in chosen.get("opponent", []) if entry_id in entry_members]
+    if not opponent_entries:
+        opponent_entries = [entry_id for entry_id in entry_members if entry_id not in mine_entries]
+    if not mine_entries:
+        # 自分のチームが決まっていなければ、自チーム側も全エントリーから探す
+        mine_entries = list(entry_members)
+    return {"mine": mine_entries, "opponent": opponent_entries}
+
+
+def side_entry_players(conn: sqlite3.Connection, tournament_id: int, chosen: dict[str, list[int]]) -> dict[str, list[int]]:
+    """陣営ごとに、候補にするエントリーのメンバー(player_id、登録順)。"""
+    entry_members = _entry_members(conn, tournament_id)
+    resolved = resolve_side_entries(conn, tournament_id, chosen)
+    return {
+        side: list(dict.fromkeys(p for entry_id in entry_ids for p in entry_members.get(entry_id, [])))
+        for side, entry_ids in resolved.items()
+    }
+
+
 def candidates_for_room(conn: sqlite3.Connection, room_id: Optional[int]) -> dict[str, list[Candidate]]:
     """部屋の試合の出場者の候補を陣営ごとに返す(モジュールdocstring参照)。"""
     room = (
@@ -219,21 +257,8 @@ def candidates_for_room(conn: sqlite3.Connection, room_id: Optional[int]) -> dic
     if tournament_id is not None:
         entry_members = _entry_members(conn, tournament_id)
         if entry_members:
-            chosen = fetch_room_side_entries(conn, room_id)
-            mine_entries = [entry_id for entry_id in chosen["mine"] if entry_id in entry_members]
-            if not mine_entries:
-                mine_entries = [
-                    row[0]
-                    for row in conn.execute(
-                        "SELECT id FROM tournament_entries WHERE tournament_id = ? AND is_mine = 1", (tournament_id,)
-                    )
-                ]
-            opponent_entries = [entry_id for entry_id in chosen["opponent"] if entry_id in entry_members]
-            if not opponent_entries:
-                opponent_entries = [entry_id for entry_id in entry_members if entry_id not in mine_entries]
-            if not mine_entries:
-                # 自分のチームが決まっていなければ、自チーム側も全エントリーから探す
-                mine_entries = list(entry_members)
+            resolved = resolve_side_entries(conn, tournament_id, fetch_room_side_entries(conn, room_id))
+            mine_entries, opponent_entries = resolved["mine"], resolved["opponent"]
             in_entries = {player_id for player_ids in entry_members.values() for player_id in player_ids}
             extra = [member.player_id for member in members if member.player_id not in in_entries]
             side_players = {
@@ -291,7 +316,12 @@ def assign_match(conn: sqlite3.Connection, match_id: int) -> list[Assignment]:
     if not rows:
         return []
     room = conn.execute("SELECT private_room_id FROM matches WHERE id = ?", (match_id,)).fetchone()
-    candidates = candidates_for_room(conn, room[0] if room is not None else None)
+    room_id = room[0] if room is not None else None
+    candidates = candidates_for_room(conn, room_id)
+    # Issue #536: 出場メンバーを記録している大会の部屋は、その試合の時点の出場メンバーに絞る
+    lineup = lineup_db.lineup_for_match(conn, match_id)
+    if lineup is not None:
+        candidates = _narrow_to_lineup(conn, room_id, candidates, lineup)
     taken = {row[3] for row in rows if row[3] is not None}
     candidates = {
         side: [candidate for candidate in side_candidates if candidate.player_id not in taken]
@@ -311,7 +341,30 @@ def assign_match(conn: sqlite3.Connection, match_id: int) -> list[Assignment]:
                 (assignment.player_id, now, match_id, assignment.side, assignment.slot),
             )
     refresh_match_side_entries(conn, match_id)
+    if room_id is not None and lineup is None:
+        lineup_db.set_initial_from_match(conn, room_id, match_id)
     return assignments
+
+
+def _narrow_to_lineup(
+    conn: sqlite3.Connection,
+    room_id: Optional[int],
+    candidates: dict[str, list[Candidate]],
+    lineup: dict[str, list[int]],
+) -> dict[str, list[Candidate]]:
+    """チームごとに候補を出場メンバーに絞る(出場メンバーを決めていないチームはそのまま)。"""
+    members = room_member_db.fetch_room_members(conn, room_id) if room_id is not None else []
+    game_names = {member.player_id: member.game_name for member in members}
+    names = _player_names(conn, {p for players in lineup.values() for p in players})
+    narrowed = {}
+    for side, side_candidates in candidates.items():
+        players = lineup.get(side) or []
+        if not players:
+            narrowed[side] = side_candidates
+            continue
+        by_id = {candidate.player_id: candidate for candidate in side_candidates}
+        narrowed[side] = [by_id.get(p) or _candidate(p, names, game_names) for p in players]
+    return narrowed
 
 
 def refresh_match_side_entries(conn: sqlite3.Connection, match_id: int) -> None:

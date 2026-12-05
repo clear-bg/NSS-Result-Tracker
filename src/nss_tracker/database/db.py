@@ -88,6 +88,7 @@ from nss_tracker.config import (
     is_allowed_player,
 )
 from nss_tracker import manual_match, private_room, rank_estimate
+from nss_tracker.database import lineups as lineup_db
 from nss_tracker.database import participants as participant_db
 from nss_tracker.database import players as player_db
 from nss_tracker.database import room_members as room_member_db
@@ -778,6 +779,8 @@ def connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     room_member_db.ensure_schema(conn)
     # Issue #529: 試合ごとの出場者・大会の部屋の対戦の組み合わせ
     participant_db.ensure_schema(conn)
+    # Issue #536: 大会の部屋の出場メンバーと交代
+    lineup_db.ensure_schema(conn)
     logger.info("DBに接続しました: %s", Path(db_path).resolve())
     return conn
 
@@ -1608,6 +1611,8 @@ def split_private_room(conn: sqlite3.Connection, room_id: int, from_match_id: in
         room_member_db.copy_room_members(conn, room_id, new_room_id)
         # Issue #529: 大会の部屋の対戦の組み合わせも同じにする
         participant_db.copy_room_side_entries(conn, room_id, new_room_id)
+        # Issue #536: 新しい部屋は分けた試合の時点の出場メンバーで始め、それより後の交代を移す
+        lineup_db.split_room_lineup(conn, room_id, new_room_id, from_match_id)
     logger.info(
         "専用部屋(private_rooms.id=%d)を分けました: matches.id=%d以降の%d試合を新しい部屋(private_rooms.id=%d)へ移しました",
         room_id,
@@ -1635,6 +1640,9 @@ def merge_private_rooms(conn: sqlite3.Connection, earlier_room_id: int, later_ro
     later = conn.execute("SELECT * FROM private_rooms WHERE id = ?", (later_room_id,)).fetchone()
     title = earlier["title"] or later["title"]
     host_name = earlier["host_name"] or later["host_name"]
+    later_first_at = conn.execute(
+        f"SELECT MIN({lineup_db.MATCH_TIME_SQL}) FROM matches WHERE private_room_id = ? AND excluded = 0", (later_room_id,)
+    ).fetchone()[0]
     with conn:
         moved = conn.execute(
             "UPDATE matches SET private_room_id = ? WHERE private_room_id = ?",
@@ -1646,6 +1654,8 @@ def merge_private_rooms(conn: sqlite3.Connection, earlier_room_id: int, later_ro
         )
         # Issue #528: 後の部屋にしかいないメンバーを足す
         room_member_db.merge_room_members(conn, earlier_room_id, later_room_id)
+        # Issue #536: 後の部屋の出場メンバーは、後の部屋の最初の試合からの交代として先の部屋へ移す
+        lineup_db.merge_room_lineups(conn, earlier_room_id, later_room_id, later_first_at)
     logger.info(
         "専用部屋をつなげました: private_rooms.id=%d の%d試合を private_rooms.id=%d へ移しました"
         "(後の部屋の title=%s host_name=%s started_at=%s)",

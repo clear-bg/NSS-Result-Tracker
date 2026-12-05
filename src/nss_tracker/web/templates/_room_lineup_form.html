@@ -1,0 +1,17 @@
+{# Issue #536: 大会の部屋の最初の出場メンバー(チームごとに4人まで)の入力欄。
+   部屋の設定画面(大会の新しい部屋)と部屋のページで使う。外側の<form>の中に置く。必要な値: lineup_sides #}
+<div class="lu-initial">
+  {% for side in lineup_sides %}
+  <div class="lu-initial-side">
+    <span class="lu-side-label">{{ side.label }}</span>
+    <div class="lu-initial-slots">
+      {% for selected in side.slots %}
+      <select name="lineup_{{ side.side }}" aria-label="{{ side.label }}の{{ loop.index }}人目">
+        <option value="">（選ばない）</option>
+        {% for choice in side.choices %}<option value="{{ choice.id }}"{% if choice.id == selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+      </select>
+      {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+</div>

@@ -196,7 +196,7 @@ from nss_tracker.database import participants as participant_db
 from nss_tracker.database import room_members as room_member_db
 from nss_tracker.participants import match_key as participant_match_key
 from nss_tracker.players import PlayerInputError
-from nss_tracker.web import player_pages, room_link_pages, room_setup_pages, tournament_pages
+from nss_tracker.web import player_pages, room_lineup_pages, room_link_pages, room_setup_pages, tournament_pages
 
 from nss_tracker import (
     detection_pause,
@@ -2371,6 +2371,8 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
         unresolved_names = room_link_pages.unresolved_rows(conn, room_id)
         link_choices = room_link_pages.player_choices(conn, room_id)
         fix_forms = room_link_pages.match_fix_forms(conn, room_id, [match["id"] for match in match_rows])
+        # Issue #536: 大会の部屋の出場メンバーと交代
+        lineup = room_lineup_pages.room_lineup_context(conn, row, match_rows, participant_rows)
     finally:
         conn.close()
     goal_counts: dict[int, int] = {}
@@ -2400,6 +2402,7 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
                 "participants": _room_match_participants(participant_rows.get(match["id"], [])),
                 "side_entries": match_side_entries.get(match["id"]),
                 "fix": fix_forms.get(match["id"]),
+                "lineup_mismatch": bool(lineup and lineup["mismatches"].get(match["id"])),
             }
         )
     room = _private_room_summary(row)
@@ -2419,6 +2422,7 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
         "goal_ranking": _build_room_goal_ranking(goal_rows),
         "unresolved_names": unresolved_names,
         "link_choices": link_choices,
+        "lineup": lineup,
         # 編集欄の初期値。開始時刻は入力済みの値だけを入れ、自動の場合は空欄にする
         "edit_started_at": (
             datetime.fromisoformat(started_at_value).astimezone(JST).strftime("%Y-%m-%dT%H:%M")
@@ -3052,6 +3056,8 @@ def create_app(db_path: Path) -> FastAPI:
 
     # Issue #528: 部屋の設定画面。/private-rooms/{room_id}より先に登録する("new"を部屋のidとして扱わないため)
     room_setup_pages.register_routes(app, db_path, _TEMPLATES, _static_asset_version, _connect)
+    # Issue #536: 大会の部屋の出場メンバーと交代
+    room_lineup_pages.register_routes(app, db_path, _connect)
 
     @app.get("/private-rooms")
     def private_rooms(request: Request):
@@ -3074,6 +3080,7 @@ def create_app(db_path: Path) -> FastAPI:
         fix_error: Optional[str] = None,
         alias_error: Optional[str] = None,
         linked: Optional[int] = None,
+        lineup_error: Optional[str] = None,
     ):
         """専用部屋の個別ページ(Issue #509/#511)。"""
         context = _build_private_room_context(db_path, room_id)
@@ -3089,6 +3096,8 @@ def create_app(db_path: Path) -> FastAPI:
         context["fix_error"] = fix_error
         context["alias_error"] = alias_error
         context["linked"] = linked
+        # Issue #536: 出場メンバー・交代の入力の誤り
+        context["lineup_error"] = lineup_error
         return _TEMPLATES.TemplateResponse(request, "private_room.html", context)
 
     @app.post("/private-rooms/{room_id}")
