@@ -1658,15 +1658,6 @@ def merge_private_rooms(conn: sqlite3.Connection, earlier_room_id: int, later_ro
     )
 
 
-def fetch_private_room_goals(conn: sqlite3.Connection, room_id: int) -> list[sqlite3.Row]:
-    """専用部屋の記録対象の試合のゴールを記録順に返す(Issue #511、得点ランキング用)。"""
-    return conn.execute(
-        "SELECT goals.* FROM goals JOIN matches ON goals.match_id = matches.id "
-        "WHERE matches.private_room_id = ? AND matches.excluded = 0 ORDER BY goals.id",
-        (room_id,),
-    ).fetchall()
-
-
 def update_private_room(
     conn: sqlite3.Connection,
     room_id: int,
@@ -1996,8 +1987,13 @@ def save_goal(
     assist_name: Optional[str],
     detected_at: datetime,
     is_own_goal: bool = False,
+    record_all: bool = False,
 ) -> Optional[int]:
     """ゴールを1件goalsテーブルに保存する。
+
+    Issue #530: record_all=True(専用部屋の試合)のときは、GOAL_RECORD_MODEに関わらず"all"と
+    同じ扱いで保存する。部屋の得点ランキング・プレイヤーへの結び付けに、許可リスト外の人の
+    ゴールも要るため(部屋のページはブラウザで自分が見るだけ、Issue #511と同じ考え方)。
 
     scorer_nameがNoneの場合(OCR失敗等)は.envのGOAL_RECORD_MODEに関わらず
     保存できずNoneを返す。scorer_nameが存在する場合の挙動はGOAL_RECORD_MODE
@@ -2013,7 +2009,7 @@ def save_goal(
     書き込んで記録する。許可リストと照合できる実名が無いため、allowlist/
     allowlist_redactでは記録しない。
     """
-    mode = get_goal_record_mode()
+    mode = "all" if record_all else get_goal_record_mode()
 
     if is_own_goal:
         if mode != "all":

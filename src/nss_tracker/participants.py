@@ -19,6 +19,13 @@ database/participants.py が行う。
   まま残す(根拠の無い割り当てを残さないため、ユーザーとの相談で決定)
 - 陣営(自チーム/相手チーム)ごとに候補を分けられる(大会の部屋で、相手チームを指定した
   場合)。同じプレイヤーが両方の陣営の候補に入っていてもよいが、割り当ては1人1か所
+
+**得点・アシストの結び付け(Issue #530、link_goal)**: ゴールの得点者・アシスト者の名前を、
+その試合の出場者(陣営ごと)へ結び付ける。距離と上限(`MAX_DISTANCE`)は出場者と同じ。
+#520のゴールの素材(50件)で、0.6〜0.8のどこでも43件が正しく決まり誤りは0件だった
+- 一番近い候補が2人以上並んだら決めない(未確定)
+- 得点者を先に決め、アシスト者は得点者と同じ陣営の、得点者以外の候補から選ぶ(アシストは
+  味方からしか出ないため)。得点者が決まらなければ陣営で絞らずに探す
 """
 
 import unicodedata
@@ -186,3 +193,74 @@ def assign(tags: list[Tag], candidates: dict[str, list[Candidate]]) -> list[Assi
         player_id, distance = chosen.get(index, (None, None))
         results.append(Assignment(tag.side, tag.slot, player_id, distance))
     return results
+
+
+def _closest(name: Optional[str], candidates: list[Candidate]) -> Optional[int]:
+    """名前に一番近い候補のplayer_id。上限を超える・一番近い候補が2人以上並ぶ場合はNone。"""
+    if not name or not match_key(name):
+        return None
+    best: dict[int, float] = {}
+    for candidate in candidates:
+        distances = [name_distance(name, other) for other in candidate.names if other and match_key(other)]
+        if distances:
+            distance = min(distances)
+            if distance < best.get(candidate.player_id, float("inf")):
+                best[candidate.player_id] = distance
+    if not best:
+        return None
+    ordered = sorted(best.items(), key=lambda item: item[1])
+    player_id, distance = ordered[0]
+    if distance > MAX_DISTANCE:
+        return None
+    if len(ordered) > 1 and ordered[1][1] == distance:
+        return None
+    return player_id
+
+
+def _merged_candidates(candidates: dict[str, list[Candidate]]) -> dict[int, Candidate]:
+    """陣営をまたいで同じプレイヤーの候補を1つにまとめる(照らし合わせる名前は合わせる)。"""
+    everyone: dict[int, Candidate] = {}
+    for side_candidates in candidates.values():
+        for candidate in side_candidates:
+            if candidate.player_id in everyone:
+                merged = everyone[candidate.player_id].names + candidate.names
+                everyone[candidate.player_id] = Candidate(candidate.player_id, tuple(dict.fromkeys(merged)))
+            else:
+                everyone[candidate.player_id] = candidate
+    return everyone
+
+
+def link_scorer(scorer_name: Optional[str], candidates: dict[str, list[Candidate]]) -> Optional[int]:
+    """得点者を候補(陣営は問わない)へ結び付ける。決まらなければNone。"""
+    return _closest(scorer_name, list(_merged_candidates(candidates).values()))
+
+
+def link_assist(
+    assist_name: Optional[str], candidates: dict[str, list[Candidate]], scorer_id: Optional[int]
+) -> Optional[int]:
+    """アシスト者を結び付ける。得点者が決まっていれば、その人と同じ陣営の得点者以外から選ぶ。"""
+    everyone = _merged_candidates(candidates)
+    if scorer_id is None:
+        pool = list(everyone.values())
+    else:
+        teammates = {
+            candidate.player_id
+            for side_candidates in candidates.values()
+            if any(candidate.player_id == scorer_id for candidate in side_candidates)
+            for candidate in side_candidates
+            if candidate.player_id != scorer_id
+        }
+        pool = [everyone[player_id] for player_id in teammates]
+    return _closest(assist_name, pool)
+
+
+def link_goal(
+    scorer_name: Optional[str], assist_name: Optional[str], candidates: dict[str, list[Candidate]]
+) -> tuple[Optional[int], Optional[int]]:
+    """ゴールの得点者・アシスト者を候補へ結び付ける(モジュールdocstring参照)。
+
+    candidatesは陣営ごとの候補(その試合の出場者等)。戻り値は(得点者, アシスト者)のplayer_id
+    (決まらなければNone)。
+    """
+    scorer_id = link_scorer(scorer_name, candidates)
+    return scorer_id, link_assist(assist_name, candidates, scorer_id)

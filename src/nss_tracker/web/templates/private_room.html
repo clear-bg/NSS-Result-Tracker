@@ -25,6 +25,9 @@
   {% if status == "sides_saved" %}<p class="pr-message">対戦の組み合わせを保存しました。まだ誰か決まっていない出場者を割り当て直しました。</p>{% endif %}
   {% if status == "split" %}<p class="pr-message">部屋を分けました。{% if new_room_id %}<a href="/private-rooms/{{ new_room_id }}">新しい部屋を開く</a>{% endif %}</p>{% endif %}
   {% if status == "merged" %}<p class="pr-message">部屋をつなげました。</p>{% endif %}
+  {% if status == "unresolved_saved" %}<p class="pr-message">読み取りで決まらなかった名前を{{ linked or 0 }}か所結び付けました。</p>{% endif %}
+  {% if status == "links_saved" %}<p class="pr-message">試合の出場者・得点・アシストを保存しました。</p>{% endif %}
+  {% if alias_error %}<p class="pr-message pr-message-error">エイリアスに登録できなかった名前があります(結び付けは保存しました): {{ alias_error }}</p>{% endif %}
   {% if error %}<p class="pr-message pr-message-error">{{ error }}</p>{% endif %}
   {# 誤って書き換えにくいよう、入力欄は「編集」を押したときだけ開く #}
   <form class="pr-edit-form" id="pr-edit-form" method="post" action="/private-rooms/{{ room.id }}"{% if not error %} hidden{% endif %}>
@@ -94,6 +97,38 @@
   {% if goals_for_against %}<span>得点-失点 <b>{{ goals_for_against }}</b></span>{% endif %}
   {% if interrupted_count %}<span>中断 <b>{{ interrupted_count }}</b></span>{% endif %}
 </div>
+
+{% if unresolved_names %}
+{# Issue #530: 読み取りで決まらなかった名前を読んだ名前ごとにまとめて直す(Artifactのモックアップの案C) #}
+<section class="pr-section pl-unresolved">
+  <div class="pl-unresolved-head">
+    <h2>読み取りで決まらなかった名前({{ unresolved_names|length }})</h2>
+    <span class="pr-note">同じ読み方の名前をまとめて直します。選んだ人は、この部屋のその読み方の出場者・得点・アシストすべてに入ります。</span>
+  </div>
+  <form method="post" action="/private-rooms/{{ room.id }}/unresolved">
+    <div class="pr-table pl-unresolved-table">
+      <div class="pr-table-inner pr-table-narrow">
+        <div class="pr-row pl-unresolved-row pr-head"><span>読んだ名前</span><span>出てきた所</span><span>プレイヤー</span><span></span></div>
+        {% for row in unresolved_names %}
+        <div class="pr-row pl-unresolved-row">
+          <span class="pl-read-name">{{ row.name }}</span>
+          <span class="pr-muted">{{ row.places }}</span>
+          <span>
+            <input type="hidden" name="key_{{ row.index }}" value="{{ row.key }}">
+            <select name="player_{{ row.index }}" aria-label="「{{ row.name }}」のプレイヤー">
+              <option value="">（選んでください）</option>
+              {% for choice in link_choices %}<option value="{{ choice.id }}">{{ choice.name }}</option>{% endfor %}
+            </select>
+          </span>
+          <span>{% if row.alias_registrable %}<label class="pl-alias"><input type="checkbox" name="alias_{{ row.index }}" value="1"> エイリアスに登録</label>{% endif %}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="pl-submit"><button type="submit" class="pr-save">まとめて保存</button></div>
+  </form>
+</section>
+{% endif %}
 
 {# Issue #528: 部屋のメンバー。編集欄は部屋の設定画面と同じ入力欄(_room_members_form.html) #}
 <section class="pr-section">
@@ -185,14 +220,14 @@
       {% for player in goal_ranking %}
       <div class="pr-row pr-ranking-row">
         <span class="pr-muted">{{ player.rank }}</span>
-        <span class="pr-ranking-name"><span>{{ player.name }}</span>{% if player.bar_px %}<span class="pr-ranking-bar" style="width: {{ player.bar_px }}px"></span>{% endif %}</span>
+        <span class="pr-ranking-name"><span{% if player.unresolved %} class="pr-participant-unknown" title="読み取りで決まらなかった名前(読んだ名前ごとに数えています)"{% endif %}>{{ player.name }}{% if player.unresolved %}?{% endif %}</span>{% if player.bar_px %}<span class="pr-ranking-bar" style="width: {{ player.bar_px }}px"></span>{% endif %}</span>
         <span class="pr-num pr-rate">{{ player.goals }}</span>
         <span class="pr-num">{{ player.assists }}</span>
       </div>
       {% endfor %}
     </div>
   </div>
-  <p class="pr-note">ゴール・アシストに名前が出た人だけが並びます(チームの区別なし)。</p>
+  <p class="pr-note">ゴール・アシストに名前が出た人だけが並びます(チームの区別なし、オウンゴールは数えません)。「?」はプレイヤーに結び付いていない、読んだ名前のままの人です。</p>
   {% else %}
   <p class="pr-note">記録されたゴールはありません。</p>
   {% endif %}
@@ -203,15 +238,16 @@
   <div class="pr-table">
     <div class="pr-table-inner pr-table-narrow">
       <div class="pr-row pr-match-row pr-head">
-        <span>#</span><span>記録時刻</span><span>結果</span><span>スコア</span><span>ゴール数</span><span class="pr-manage-only"></span>
+        <span>#</span><span>記録時刻</span><span>結果</span><span>スコア</span><span>ゴール数</span><span></span><span class="pr-manage-only"></span>
       </div>
       {% for match in matches %}
-      <div class="pr-row pr-match-row pr-num-font">
+      <div class="pr-row pr-match-row pr-num-font" id="match-{{ match.id }}">
         <span class="pr-muted">{{ match.no }}</span>
         <span>{{ match.recorded_at }}</span>
         <span class="pr-result pr-result-{{ match.result }}">{{ match.result_label }}</span>
         <span>{% if match.score %}{{ match.score }}{% else %}<span class="pr-muted">－</span>{% endif %}</span>
         <span class="pr-goal-cell">{{ match.goal_count }}{% if match.interrupted %}<span class="pr-tag-interrupted">中断</span>{% endif %}</span>
+        <span>{% if match.fix %}<button type="button" class="pl-fix-toggle" data-target="pl-fix-{{ match.id }}" aria-expanded="{{ 'true' if fix_match == match.id and fix_error else 'false' }}" aria-controls="pl-fix-{{ match.id }}">{{ "閉じる" if fix_match == match.id and fix_error else "直す" }}</button>{% endif %}</span>
         <span class="pr-manage-only">{% if not loop.first %}<button type="submit" form="pr-split-form" name="match_id" value="{{ match.id }}" class="pr-split-button" data-confirm="1〜{{ match.no - 1 }}試合目と{{ match.no }}〜{{ matches|length }}試合目に分けます。{{ match.no }}試合目以降が新しい部屋になり、新しい部屋のタイトル・主催者・開始時刻は空欄で始まります。"{% if in_progress %} disabled{% endif %}>ここから分ける</button>{% endif %}</span>
       </div>
       {% if match.participants %}
@@ -224,6 +260,63 @@
         </div>
         {% endfor %}
       </div>
+      {% endif %}
+      {% if match.fix %}
+      {# Issue #530: 試合ごとに出場者8人と得点・アシストを直す。「直す」を押したときだけ開く #}
+      <form class="pl-fix" id="pl-fix-{{ match.id }}" method="post" action="/private-rooms/{{ room.id }}/matches/{{ match.id }}/links"{% if not (fix_match == match.id and fix_error) %} hidden{% endif %}>
+        {% if fix_match == match.id and fix_error %}<p class="pr-message pr-message-error">{{ fix_error }}</p>{% endif %}
+        {% if match.fix.sides %}
+        <div class="pl-fix-sides">
+          {% for side, label, rows in match.fix.sides %}
+          <div class="pl-fix-side">
+            <span class="pl-fix-label">{{ label }}</span>
+            <div class="pl-fix-grid">
+              {% for row in rows %}
+              <span class="{{ 'pl-read-name' if not row.player_id else 'pr-muted' }}">{{ row.read_name or "（読めなかった）" }}</span>
+              <span class="pl-fix-cell">
+                <select name="p_{{ row.side }}_{{ row.slot }}" aria-label="{{ label }}{{ row.slot + 1 }}人目">
+                  <option value="">（未確定）</option>
+                  {% for choice in row.choices %}<option value="{{ choice.id }}"{% if choice.id == row.player_id %} selected{% endif %}>{{ choice.name }}</option>{% endfor %}
+                </select>
+                {% if row.alias_registrable %}<label class="pl-alias"><input type="checkbox" name="alias_p_{{ row.side }}_{{ row.slot }}" value="1"> 「{{ row.read_name }}」をエイリアスに登録</label>{% endif %}
+              </span>
+              {% endfor %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if match.fix.goals %}
+        <div class="pl-fix-goals">
+          <span class="pl-fix-label">得点・アシスト({{ match.fix.goals|length }}件)</span>
+          <div class="pl-fix-goal-grid">
+            <span class="pl-fix-head">時刻</span><span class="pl-fix-head">読んだ得点者</span><span class="pl-fix-head">得点者</span><span class="pl-fix-head">読んだアシスト</span><span class="pl-fix-head">アシスト者</span>
+            {% for goal in match.fix.goals %}
+            <span class="pr-muted">{{ goal.time }}</span>
+            <span class="{{ 'pl-read-name' if goal.scorer_name and not goal.scorer_id and not goal.own_goal else 'pr-muted' }}">{{ goal.scorer_name or "－" }}</span>
+            <span class="pl-fix-cell">
+              {% if goal.own_goal %}<span class="pr-muted">オウンゴール</span>{% else %}
+              <select name="g_{{ goal.id }}_scorer" aria-label="{{ loop.index }}点目の得点者">
+                <option value="">（未確定）</option>
+                {% for choice in goal.scorer_choices %}<option value="{{ choice.id }}"{% if choice.id == goal.scorer_id %} selected{% endif %}>{{ choice.name }}</option>{% endfor %}
+              </select>
+              {% if goal.scorer_alias_registrable %}<label class="pl-alias"><input type="checkbox" name="alias_g_{{ goal.id }}_scorer" value="1"> エイリアスに登録</label>{% endif %}
+              {% endif %}
+            </span>
+            <span class="{{ 'pl-read-name' if goal.assist_name and not goal.assist_id else 'pr-muted' }}">{{ goal.assist_name or "－" }}</span>
+            <span class="pl-fix-cell">
+              <select name="g_{{ goal.id }}_assist" aria-label="{{ loop.index }}点目のアシスト者">
+                <option value="">{{ "（未確定）" if goal.assist_name else "（なし）" }}</option>
+                {% for choice in goal.assist_choices %}<option value="{{ choice.id }}"{% if choice.id == goal.assist_id %} selected{% endif %}>{{ choice.name }}</option>{% endfor %}
+              </select>
+              {% if goal.assist_alias_registrable %}<label class="pl-alias"><input type="checkbox" name="alias_g_{{ goal.id }}_assist" value="1"> エイリアスに登録</label>{% endif %}
+            </span>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+        <div class="pl-submit"><span class="pr-note">「（未確定）」を選ぶと、自動の割り当て直しの対象から外れます。</span><button type="submit" class="pr-save">この試合を保存</button></div>
+      </form>
       {% endif %}
       {% endfor %}
     </div>
@@ -287,6 +380,18 @@
     form.hidden = !opening;
     toggle.textContent = opening ? "編集を閉じる" : "組み合わせを編集";
     toggle.setAttribute("aria-expanded", opening ? "true" : "false");
+  });
+})();
+(function () {
+  // Issue #530: 試合ごとに直す欄は「直す」を押したときだけ開く
+  document.querySelectorAll(".pl-fix-toggle").forEach(function (toggle) {
+    var form = document.getElementById(toggle.dataset.target);
+    toggle.addEventListener("click", function () {
+      var opening = form.hidden;
+      form.hidden = !opening;
+      toggle.textContent = opening ? "閉じる" : "直す";
+      toggle.setAttribute("aria-expanded", opening ? "true" : "false");
+    });
   });
 })();
 (function () {

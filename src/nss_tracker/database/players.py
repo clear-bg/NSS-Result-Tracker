@@ -253,7 +253,8 @@ def delete_player(conn: sqlite3.Connection, player_id: int) -> None:
 
     外部キー制約は有効化していないため、エイリアスも明示的に消す。
     大会のエントリーに入っている間は削除できない(PlayerInputError、Issue #518)。
-    試合の出場者に割り当てられていた場合は、割り当てを外す(Issue #529)。
+    試合の出場者に割り当てられていた場合・得点/アシストに結び付いていた場合は、割り当てを外す
+    (Issue #529/#530)。
     """
     current = fetch_player(conn, player_id)
     if current is None:
@@ -284,6 +285,13 @@ def delete_player(conn: sqlite3.Connection, player_id: int) -> None:
     # Issue #529: 試合の出場者に割り当てられていた場合は、割り当てだけを外す(読んだ名前は残る)
     conn.execute(
         "UPDATE match_participants SET player_id = NULL, source = NULL WHERE player_id = ?", (player_id,)
+    )
+    # Issue #530: 得点・アシストの結び付けも同じく外す(読んだ名前は残る)
+    conn.execute(
+        "UPDATE goals SET scorer_player_id = NULL, scorer_link_source = NULL WHERE scorer_player_id = ?", (player_id,)
+    )
+    conn.execute(
+        "UPDATE goals SET assist_player_id = NULL, assist_link_source = NULL WHERE assist_player_id = ?", (player_id,)
     )
     conn.execute("DELETE FROM player_aliases WHERE player_id = ?", (player_id,))
     conn.execute("DELETE FROM players WHERE id = ?", (player_id,))
