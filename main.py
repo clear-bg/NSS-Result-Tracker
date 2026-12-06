@@ -65,6 +65,7 @@ from nss_tracker.config import (
 )
 from nss_tracker.database import db
 from nss_tracker.database import participants as participant_db
+from nss_tracker.database.startup_backup import backup_on_startup
 from nss_tracker.database import vs_screenshots as vs_screenshot_db
 from nss_tracker.detection.motion import BlackoutWatcher, StabilityMonitor, is_full_blackout
 from nss_tracker.detection.rank_ocr import (
@@ -811,6 +812,8 @@ def main() -> None:
     else:
         logger.info("動画ファイルを入力として使用します: %s", args.video)
     machine = _make_match_state_machine(fps)
+    # Issue #481: マイグレーション(db.connect())より前の中身を残す。失敗しても起動は続ける
+    backup_on_startup(db_path, now_jst())
     conn = db.connect(db_path)
     session_id = db.create_session(conn)
     logger.info("配信セッションを開始しました: session_id=%d", session_id)
