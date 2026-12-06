@@ -102,6 +102,15 @@ Nintendo Switch Sports「サッカー」のプレイ映像をキャプチャー�
 - SQLite。詳細スキーマは `README.md` のドラフトを参照(未確定、実装時に精査すること)
 - DBファイルの保存先は`.env`の`DB_PATH`で指定する(必須。`config.get_db_path`参照)
 
+#### 起動時の自動バックアップ(`database/startup_backup.py`、Issue #481)
+
+起動のたびに、マイグレーション(`db.connect()`)より前のDBを`backups/{DBファイル名}_startup_{起動時刻(JST)}.db`(DBファイルと同じフォルダの下)へ丸ごと複製する。マイグレーションの不具合や、`/health-check`・手動SQLでの操作ミスでデータが壊れたときに戻すため。
+
+- 複製はSQLiteのオンラインバックアップAPI(`db.backup_database()`、記録漏れ試合の追加(Issue #489)と共用)。マイグレーションを走らせないよう、`db.connect()`ではなく読み取り専用の素の接続で読む。DBファイルがまだ無い初回起動では取らない
+- **直近30世代(`MAX_STARTUP_BACKUPS`)だけ残す。** `.env`の設定項目にはしない(配信ごとに変える値ではないため、ユーザーとの相談で決定)。消すのは`_startup_`の付いたものだけで、Issue #489の`_before_match_entry`や手で取ったバックアップは消さない
+- 失敗しても起動は止めない(WARNINGログのみ)
+- **戻し方**: アプリを止め(`-wal`/`-shm`ファイルが残っていれば一緒に退避する)、今の`nss_tracker.db`を念のため別名で残してから、戻したい時点のバックアップを`nss_tracker.db`という名前でコピーする。そのバックアップを取った後に記録した試合は消えるため、必要なら残しておいた方から手で移す。起動すれば、そのバックアップ以降に入ったマイグレーションは改めて適用される
+
 ### `.env`設定値のデフォルト方針(Issue #89)
 
 `ALLOWED_PLAYERS`(未設定時は空リスト=誰のゴールも記録しない、という安全側の状態になる)を除き、`.env`の設定項目はPython側にフォールバック用のデフォルト値を持たせず、`.env`に値が設定されていることを前提に動作する。未設定または不正な値の場合は起動時に`ConfigError`で明示的に失敗させる(Issue #89の決め事)。判断基準・項目一覧の詳細は`src/nss_tracker/config.py`のモジュールdocstring参照。`.env.example`側には各項目の実際の初期値を記載済みのため、コピーするだけでそのまま動く。
@@ -739,7 +748,7 @@ src/
     ├── detection/          # 画像解析ロジック(banner.py: 勝敗バナー判定, rank_ocr.py: ランクOCR, motion.py: ピクセル差分監視, match_end.py: 「試合終了」バナー検知, matchmaking.py: VS画面検知, vs_rank.py: VS画面ランクOCR, team_color.py: チームカラー検知, virtual_camera.py: OBS仮想カメラのプレースホルダー画像検知, center_score.py: ゴール後の中央スコア表示の読み取り, vs_name.py: VS画面の名前タグの読み取り)
     ├── detection_config.py # detection/配下のROI・色閾値をconfig/detection.tomlから読み込むローダー
     ├── state/              # 試合の状態遷移(バナー表示→ランクアニメ→確定→暗転→マッチング)の管理
-    ├── database/           # SQLiteへの読み書き(db.py: 試合・ゴール等, players.py: プレイヤーDB(Issue #517), tournaments.py: 大会・エントリー(Issue #518), room_members.py: 専用部屋のメンバー(Issue #528), participants.py: 試合ごとの出場者(Issue #529)・得点/アシストの結び付け(Issue #530), lineups.py: 大会の部屋の出場メンバーと交代(Issue #536), vs_screenshots.py: VS画面のスクリーンショットと試合の紐付け(Issue #525))
+    ├── database/           # SQLiteへの読み書き(db.py: 試合・ゴール等, startup_backup.py: 起動時の自動バックアップ(Issue #481), players.py: プレイヤーDB(Issue #517), tournaments.py: 大会・エントリー(Issue #518), room_members.py: 専用部屋のメンバー(Issue #528), participants.py: 試合ごとの出場者(Issue #529)・得点/アシストの結び付け(Issue #530), lineups.py: 大会の部屋の出場メンバーと交代(Issue #536), vs_screenshots.py: VS画面のスクリーンショットと試合の紐付け(Issue #525))
     ├── obs_control.py      # obs-websocket経由のOBSシーン自動切り替え(Issue #83)
     ├── manual_match.py     # 記録漏れ試合の手動追加の入力検証・挿入位置の判定(Issue #489、DB/Webに依存しない純粋な処理)
     ├── match_activity.py   # 試合の処理中かどうかの検知ループ→Webへの受け渡し(Issue #489)
