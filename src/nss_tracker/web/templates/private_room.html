@@ -338,26 +338,33 @@
 </section>
 
 <section class="pr-section">
-  <h2>得点ランキング</h2>
-  {% if goal_ranking %}
+  <h2>選手ごとの記録</h2>
+  {% if player_records %}
+  {# Issue #546: 見出しを押すとその項目で並べ替える(もう一度押すと逆順) #}
   <div class="pr-table">
-    <div class="pr-table-inner pr-table-narrow">
-      <div class="pr-row pr-ranking-row pr-head">
-        <span>#</span><span>選手</span><span class="pr-num">ゴール</span><span class="pr-num">アシスト</span>
+    <div class="pr-table-inner pr-records" id="pr-records">
+      <div class="pr-row pr-records-row pr-head">
+        <span>#</span>
+        {% for key, label, numeric in (("name", "選手", false), ("played", "出場", true), ("goals", "ゴール", true), ("assists", "アシスト", true), ("ga", "G+A", true), ("rate", "出場時の勝率", true)) %}
+        <span{% if numeric %} class="pr-num"{% endif %}><button type="button" class="pr-sort" data-sort-key="{{ key }}"{% if key == "goals" %} aria-sort="descending"{% endif %}>{{ label }}<span class="pr-sort-arrow" aria-hidden="true">{% if key == "goals" %}▼{% endif %}</span></button></span>
+        {% endfor %}
       </div>
-      {% for player in goal_ranking %}
-      <div class="pr-row pr-ranking-row">
-        <span class="pr-muted">{{ player.rank }}</span>
-        <span class="pr-ranking-name"><span{% if player.unresolved %} class="pr-participant-unknown" title="読み取りで決まらなかった名前(読んだ名前ごとに数えています)"{% endif %}>{{ player.name }}{% if player.unresolved %}?{% endif %}</span>{% if player.bar_px %}<span class="pr-ranking-bar" style="width: {{ player.bar_px }}px"></span>{% endif %}</span>
-        <span class="pr-num pr-rate">{{ player.goals }}</span>
-        <span class="pr-num">{{ player.assists }}</span>
+      {% for player in player_records %}
+      <div class="pr-row pr-records-row pr-records-item" data-name="{{ player.name }}" data-played="{{ player.played if player.played is not none else '' }}" data-goals="{{ player.goals }}" data-assists="{{ player.assists }}" data-ga="{{ player.ga }}" data-rate="{{ player.rate if player.rate is not none else '' }}">
+        <span class="pr-muted pr-records-rank">{{ player.rank }}</span>
+        <span class="pr-records-name">{% if player.team %}<span class="pr-team-dot pr-team-{{ player.team }}"></span>{% endif %}<span{% if player.unresolved %} class="pr-participant-unknown" title="読み取りで決まらなかった名前(読んだ名前ごとに数えています)"{% endif %}>{{ player.name }}{% if player.unresolved %}?{% endif %}</span></span>
+        <span class="pr-num" data-col="played">{{ player.played if player.played is not none else "-" }}</span>
+        <span class="pr-num pr-sorted" data-col="goals">{{ player.goals }}</span>
+        <span class="pr-num" data-col="assists">{{ player.assists }}</span>
+        <span class="pr-num" data-col="ga">{{ player.ga }}</span>
+        <span class="pr-num" data-col="rate">{{ player.rate ~ "%" if player.rate is not none else "-" }}</span>
       </div>
       {% endfor %}
     </div>
   </div>
-  <p class="pr-note">ゴール・アシストに名前が出た人だけが並びます(チームの区別なし、オウンゴールは数えません)。「?」はプレイヤーに結び付いていない、読んだ名前のままの人です。</p>
+  <p class="pr-note">出場は、VS画面で名前を読んで誰か決まった試合の数です(読んでいない試合は数えません)。出場時の勝率は、その人のチームから見た勝ちの割合です。{% if lineup %}色の点は多く出た側のチームの色です。{% endif %}オウンゴールは数えません。「?」はプレイヤーに結び付いていない、読んだ名前のままの人です。</p>
   {% else %}
-  <p class="pr-note">記録されたゴールはありません。</p>
+  <p class="pr-note">記録されたゴール・出場者はありません。</p>
   {% endif %}
 </section>
 
@@ -644,6 +651,48 @@
     if (opening) {
       document.getElementById("pr-title").focus();
     }
+  });
+})();
+<script>
+(function () {
+  // Issue #546: 選手ごとの記録の並べ替え。空欄(数えられない値)は常に最後に置く
+  var table = document.getElementById("pr-records");
+  if (!table) return;
+  var state = { key: "goals", desc: true };
+  function value(row, key) {
+    if (key === "name") return row.dataset.name;
+    return row.dataset[key] === "" ? null : Number(row.dataset[key]);
+  }
+  function compare(a, b) {
+    var av = value(a, state.key), bv = value(b, state.key);
+    if (av === null || bv === null) {
+      if (av !== bv) return av === null ? 1 : -1;
+    } else if (av !== bv) {
+      var order = state.key === "name" ? av.localeCompare(bv, "ja") : av - bv;
+      return state.desc ? -order : order;
+    }
+    return (value(b, "goals") - value(a, "goals")) || (value(b, "assists") - value(a, "assists"))
+      || a.dataset.name.localeCompare(b.dataset.name, "ja");
+  }
+  table.querySelectorAll(".pr-sort").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var key = button.dataset.sortKey;
+      state = key === state.key ? { key: key, desc: !state.desc } : { key: key, desc: key !== "name" };
+      var rows = Array.prototype.slice.call(table.querySelectorAll(".pr-records-item"));
+      rows.sort(compare).forEach(function (row, index) {
+        row.querySelector(".pr-records-rank").textContent = String(index + 1);
+        table.appendChild(row);
+      });
+      table.querySelectorAll(".pr-sort").forEach(function (other) {
+        var active = other.dataset.sortKey === state.key;
+        if (active) other.setAttribute("aria-sort", state.desc ? "descending" : "ascending");
+        else other.removeAttribute("aria-sort");
+        other.querySelector(".pr-sort-arrow").textContent = active ? (state.desc ? "▼" : "▲") : "";
+      });
+      table.querySelectorAll(".pr-records-item [data-col]").forEach(function (cell) {
+        cell.classList.toggle("pr-sorted", cell.dataset.col === state.key);
+      });
+    });
   });
 })();
 </script>

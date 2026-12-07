@@ -401,29 +401,58 @@ h1 {
     stroke-width: 2.5;
 }
 
-.pr-ranking-row {
-    grid-template-columns: 32px minmax(0, 1fr) 56px 64px;
+/* Issue #546: 選手ごとの記録 */
+.pr-records {
+    min-width: 600px;
+}
+
+.pr-records-row {
+    grid-template-columns: 32px minmax(0, 1fr) 56px 64px 72px 56px 96px;
     padding: 8px 14px;
 }
 
-.pr-ranking-name {
+.pr-records-name {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
 }
 
-.pr-ranking-name > span:first-child {
+.pr-records-name > span:last-child {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.pr-ranking-bar {
-    flex: none;
-    height: 6px;
-    border-radius: 3px;
-    background: #5ec8ff;
+.pr-records-name .pr-team-dot {
+    width: 8px;
+    height: 8px;
+}
+
+.pr-sort {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 0;
+    border: none;
+    background: none;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+}
+
+.pr-sort[aria-sort] {
+    color: #222;
+    font-weight: 700;
+}
+
+.pr-sort-arrow {
+    width: 10px;
+    font-size: 10px;
+}
+
+.pr-records-item .pr-sorted {
+    font-weight: 700;
 }
 
 .pr-goal-cell {

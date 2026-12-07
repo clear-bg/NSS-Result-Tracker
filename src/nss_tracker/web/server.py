@@ -2218,8 +2218,6 @@ _ROOM_CHART_TOP = 14
 _ROOM_CHART_BOTTOM = 176
 # 試合数がこれを超えたら、横軸の試合番号は5の倍数(と1試合目)だけ出す
 _ROOM_CHART_ALL_LABELS_MAX_MATCHES = 20
-# 得点ランキングの横棒の最大の長さ(px)
-_ROOM_RANKING_BAR_MAX_PX = 160
 
 
 def _build_room_run_chart(results: list[str]) -> dict:
@@ -2317,24 +2315,38 @@ def _room_team_colors(mine_color: Optional[str], match_rows: list[sqlite3.Row]) 
     }
 
 
-def _build_room_goal_ranking(goal_rows: list[sqlite3.Row]) -> list[dict]:
-    """得点者・アシスト者ごとのゴール数・アシスト数(Issue #511/#530)。
+def _build_room_player_records(
+    goal_rows: list,
+    match_rows: Optional[list] = None,
+    participant_rows: Optional[dict] = None,
+    team_colors: Optional[dict] = None,
+) -> list[dict]:
+    """選手ごとの記録(Issue #511/#530/#546)。
 
-    プレイヤーに結び付いたゴール(Issue #530)はプレイヤーごとに数える(読み間違いがあっても
-    同じ人にまとまる)。まだ結び付いていないものは読んだ名前(照合キー)ごとに数え、
-    `unresolved`を立てる(画面では「?」を付ける)。オウンゴールは数えない。
+    ゴール数・アシスト数は、プレイヤーに結び付いたゴール(Issue #530)ならプレイヤーごとに数える
+    (読み間違いがあっても同じ人にまとまる)。まだ結び付いていないものは読んだ名前(照合キー)
+    ごとに数え、`unresolved`を立てる(画面では「?」を付ける)。オウンゴールは数えない。
     GOAL_RECORD_MODEにより名前がNULLのゴール(許可リスト外の伏せ字)も数えない。
-    どちらのチームの得点かは区別しない。並びはゴール数→アシスト数→名前。
+
+    Issue #546: 出場数と出場時の勝率は、VS画面の名前を読んで割り当てた出場者(Issue #529)から
+    数える(それより前の試合・読めなかった試合は数えられない)。勝率はその人のチームから見た
+    勝ちの割合(引き分けは勝ちに数えない)。ゴール・アシストが無くても出場した人は並べる。
+    team_colorsを渡すと(大会の部屋)、多く出た側のチームの色(`team`)を付ける。
+    並びはゴール数→アシスト数→名前(ページ上で並べ替えられる)。
     """
     stats: dict[tuple, dict] = {}
 
+    def _entry(key: tuple, name: str, unresolved: bool) -> dict:
+        return stats.setdefault(
+            key,
+            {"name": name, "unresolved": unresolved, "goals": 0, "assists": 0, "played": 0, "wins": 0, "sides": {}},
+        )
+
     def _add(name: Optional[str], player_id: Optional[int], player_name: Optional[str], field: str) -> None:
         if player_id is not None and player_name is not None:
-            key: tuple = ("player", player_id)
-            entry = stats.setdefault(key, {"name": player_name, "unresolved": False, "goals": 0, "assists": 0})
+            entry = _entry(("player", player_id), player_name, False)
         elif name and participant_match_key(name):
-            key = ("name", participant_match_key(name))
-            entry = stats.setdefault(key, {"name": name, "unresolved": True, "goals": 0, "assists": 0})
+            entry = _entry(("name", participant_match_key(name)), name, True)
         else:
             return
         entry[field] += 1
@@ -2343,13 +2355,39 @@ def _build_room_goal_ranking(goal_rows: list[sqlite3.Row]) -> list[dict]:
         if goal["scorer_name"] != participant_db.OWN_GOAL_SCORER_NAME:
             _add(goal["scorer_name"], goal["scorer_player_id"], goal["scorer_player_name"], "goals")
         _add(goal["assist_name"], goal["assist_player_id"], goal["assist_player_name"], "assists")
-    ordered = sorted(stats.values(), key=lambda value: (-value["goals"], -value["assists"], value["name"]))
-    max_goals = max((value["goals"] for value in ordered), default=0)
-    ranking = []
-    for index, value in enumerate(ordered, start=1):
-        bar_px = round(value["goals"] / max_goals * _ROOM_RANKING_BAR_MAX_PX) if max_goals else 0
-        ranking.append({"rank": index, **value, "bar_px": bar_px})
-    return ranking
+
+    winning_result = {"mine": "win", "opponent": "lose"}
+    for match in match_rows or []:
+        seen: set[int] = set()
+        for participant in (participant_rows or {}).get(match["id"], []):
+            player_id = participant["player_id"]
+            if player_id is None or participant["player_name"] is None or player_id in seen:
+                continue
+            seen.add(player_id)
+            entry = _entry(("player", player_id), participant["player_name"], False)
+            entry["played"] += 1
+            entry["sides"][participant["side"]] = entry["sides"].get(participant["side"], 0) + 1
+            if match["result"] == winning_result[participant["side"]]:
+                entry["wins"] += 1
+
+    records = []
+    for value in sorted(stats.values(), key=lambda value: (-value["goals"], -value["assists"], value["name"])):
+        sides = value.pop("sides")
+        played = value["played"] or None
+        team = None
+        if team_colors is not None and sides:
+            team = team_colors["mine" if sides.get("mine", 0) >= sides.get("opponent", 0) else "opponent"]
+        records.append(
+            {
+                **value,
+                "rank": len(records) + 1,
+                "played": played,
+                "ga": value["goals"] + value["assists"],
+                "rate": round(value["wins"] / played * 100) if played else None,
+                "team": team,
+            }
+        )
+    return records
 
 
 def _room_match_participants(rows: list[sqlite3.Row]) -> Optional[dict]:
@@ -2447,6 +2485,7 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
             }
         )
     room = _private_room_summary(row)
+    room_team_colors = _room_team_colors(mine_color, match_rows)
     started_at_value = row["started_at"]
     return {
         "room": room,
@@ -2460,11 +2499,13 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
         **members_form,
         "side_entries": side_entries,
         "side_summary": side_summary,
-        "goal_ranking": _build_room_goal_ranking(goal_rows),
+        "player_records": _build_room_player_records(
+            goal_rows, match_rows, participant_rows, room_team_colors if lineup else None
+        ),
         "unresolved_names": unresolved_names,
         "link_choices": link_choices,
         "lineup": lineup,
-        "team_colors": _room_team_colors(mine_color, match_rows),
+        "team_colors": room_team_colors,
         # 編集欄の初期値。開始時刻は入力済みの値だけを入れ、自動の場合は空欄にする
         "edit_started_at": (
             datetime.fromisoformat(started_at_value).astimezone(JST).strftime("%Y-%m-%dT%H:%M")
