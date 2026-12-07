@@ -24,7 +24,7 @@ from nss_tracker.database.db import (
 from nss_tracker.state.match_state import MatchResult
 from nss_tracker.timeutil import JST
 from nss_tracker.web.server import (
-    _build_room_goal_ranking,
+    _build_room_player_records,
     _build_room_run_chart,
     _format_private_room_started_at,
     create_app,
@@ -210,7 +210,7 @@ def test_run_chart_single_match_and_label_thinning():
     assert labels[0] == "1" and labels[4] == "5" and labels[1] == ""
 
 
-def test_goal_ranking_counts_goals_and_assists_and_skips_missing_names():
+def test_player_records_count_goals_and_assists_and_skip_missing_names():
     def _row(scorer, assist):
         # Issue #530: プレイヤーに結び付いていないゴール(読んだ名前ごとに数える)
         return {
@@ -224,11 +224,41 @@ def test_goal_ranking_counts_goals_and_assists_and_skips_missing_names():
 
     rows = [_row("A", "B"), _row("A", None), _row("B", "C"), _row(None, None)]
 
-    ranking = _build_room_goal_ranking(rows)
+    records = _build_room_player_records(rows)
 
-    assert [(p["name"], p["goals"], p["assists"]) for p in ranking] == [("A", 2, 0), ("B", 1, 1), ("C", 0, 1)]
-    assert ranking[0]["bar_px"] > ranking[1]["bar_px"] > 0
-    assert ranking[2]["bar_px"] == 0
+    assert [(p["name"], p["goals"], p["assists"], p["ga"]) for p in records] == [
+        ("A", 2, 0, 2),
+        ("B", 1, 1, 2),
+        ("C", 0, 1, 1),
+    ]
+    # 出場者の記録が無ければ出場・勝率は数えない
+    assert all(p["played"] is None and p["rate"] is None and p["team"] is None for p in records)
+
+
+def test_player_records_count_appearances_and_win_rate_from_each_side():
+    def _participant(side, player_id, name):
+        return {"side": side, "player_id": player_id, "player_name": name}
+
+    matches = [{"id": 1, "result": "win"}, {"id": 2, "result": "lose"}, {"id": 3, "result": "draw"}]
+    participants = {
+        # Aは3試合とも自チーム。Bは1試合目は相手、2試合目は自チーム
+        1: [_participant("mine", 1, "A"), _participant("opponent", 2, "B"), _participant("opponent", None, None)],
+        2: [_participant("mine", 1, "A"), _participant("mine", 2, "B")],
+        3: [_participant("mine", 1, "A"), _participant("opponent", 3, "C")],
+    }
+    goals = [
+        {"scorer_name": "a", "assist_name": None, "scorer_player_id": 3, "scorer_player_name": "C",
+         "assist_player_id": None, "assist_player_name": None},
+    ]
+
+    records = {p["name"]: p for p in _build_room_player_records(goals, matches, participants, {"mine": "red", "opponent": "blue"})}
+
+    # ゴールのある人が先、出場しただけの人も並ぶ
+    assert [p["name"] for p in _build_room_player_records(goals, matches, participants)] == ["C", "A", "B"]
+    assert (records["A"]["played"], records["A"]["rate"], records["A"]["team"]) == (3, 33, "red")
+    # 相手側で出た試合は、相手が負けていればその人の勝ち。引き分けは勝ちに数えない
+    assert (records["B"]["played"], records["B"]["rate"]) == (2, 0)
+    assert (records["C"]["played"], records["C"]["rate"], records["C"]["team"]) == (1, 0, "blue")
 
 
 def test_private_room_page_shows_summary_ranking_and_interrupted(client_and_conn):
@@ -246,6 +276,8 @@ def test_private_room_page_shows_summary_ranking_and_interrupted(client_and_conn
     assert "中断 <b>1</b>" in text
     assert "pr-tag-interrupted" in text
     assert text.index("選手X") < text.index("選手Y")
+    assert "選手ごとの記録" in text and 'data-sort-key="assists"' in text
+    assert 'data-name="選手X" data-played="" data-goals="2" data-assists="0" data-ga="2" data-rate=""' in text
     assert "<polyline" in text
 
 
@@ -257,7 +289,7 @@ def test_private_room_page_hides_score_and_interrupted_when_absent(client_and_co
 
     assert "得点-失点" not in text
     assert "中断 <b>" not in text
-    assert "記録されたゴールはありません" in text
+    assert "記録されたゴール・出場者はありません" in text
 
 
 def test_private_room_ranking_skips_excluded_matches(client_and_conn):

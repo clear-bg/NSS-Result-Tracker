@@ -144,14 +144,6 @@
   <form id="pr-split-form" method="post" action="/private-rooms/{{ room.id }}/split"></form>
 </div>
 
-<div class="pr-summary pr-detail-summary">
-  <span>試合 <b>{{ room.total }}</b></span>
-  <span>勝-分-負 <b>{{ room.wdl }}</b></span>
-  <span>勝率 <b>{{ room.win_rate }}</b></span>
-  {% if goals_for_against %}<span>得点-失点 <b>{{ goals_for_against }}</b></span>{% endif %}
-  {% if interrupted_count %}<span>中断 <b>{{ interrupted_count }}</b></span>{% endif %}
-</div>
-
 {% if unresolved_names %}
 {# Issue #530: 読み取りで決まらなかった名前を読んだ名前ごとにまとめて直す(Artifactのモックアップの案C) #}
 <section class="pr-section pl-unresolved">
@@ -243,17 +235,30 @@
     <h2>出場メンバー</h2>
     {% if lineup.has_lineup %}
     <span class="pr-note">{{ lineup.next_match_no }}試合目(次の試合)から</span>
+    {% endif %}
+    {# Issue #545: 自チームの色。VS画面のチームカラーから自動で決め、違っていれば手で切り替える #}
+    <form class="lu-team-color" method="post" action="/private-rooms/{{ room.id }}/team-color" role="group" aria-label="自チームの色">
+      <span class="lu-team-color-label">自チームの色</span>
+      <span class="lu-team-color-buttons">
+        {% for color, color_label in (("blue", "青"), ("red", "赤")) %}
+        <button type="submit" name="mine_color" value="{{ color }}" class="lu-team-color-button pr-team-{{ color }}" aria-pressed="{{ 'true' if team_colors.mine == color else 'false' }}"><span class="pr-team-dot"></span>{{ color_label }}</button>
+        {% endfor %}
+      </span>
+      {% if team_colors.source == "manual" %}<button type="submit" name="mine_color" value="auto" class="lu-team-color-auto">自動に戻す</button>{% endif %}
+    </form>
+    {% if lineup.has_lineup %}
     <button type="button" class="pr-edit-toggle lu-toggle" data-target="lu-initial-form" data-open-label="閉じる" data-closed-label="最初の出場メンバーを直す" aria-expanded="false" aria-controls="lu-initial-form">最初の出場メンバーを直す</button>
     {% endif %}
   </div>
+  <p class="pr-note">{% if team_colors.source == "manual" %}自チームの色は手で選んだものです。{% elif team_colors.source == "auto" %}自チームの色はVS画面のチームカラーから自動で決めました。違っていれば切り替えてください。{% else %}VS画面のチームカラーが分からないため、自チームを青にしています。{% endif %}</p>
   {% if lineup_error %}<p class="pr-message pr-message-error">{{ lineup_error }}</p>{% endif %}
   {% if lineup.has_lineup %}
   <form class="lu-live" id="lu-live-form" method="post" action="/private-rooms/{{ room.id }}/substitutions">
     <p class="pr-note">交代するときは、抜ける人の名前を押し、控えから入る人を押して「記録」。記録した後の試合から効きます(試合中に押したら次の試合から)。</p>
     <div class="lu-sides">
       {% for side in lineup.sides %}
-      <div class="lu-side">
-        <span class="lu-side-label">{{ side.label }}</span>
+      <div class="lu-side pr-team-{{ team_colors[side.side] }}">
+        <span class="lu-side-label"><span class="pr-team-dot"></span>{{ side.label }}</span>
         <div class="lu-chips">
           {% for player in side.playing %}<button type="button" class="lu-chip lu-chip-{{ side.side }} lu-playing" data-side="{{ side.side }}" data-id="{{ player.id }}" data-name="{{ player.name }}">{{ player.name }}</button>{% else %}<span class="pr-muted">未設定</span>{% endfor %}
         </div>
@@ -283,16 +288,38 @@
 </section>
 {% endif %}
 
-{% if matches %}
-<section class="pr-section">
-  <h2>勝敗の並び</h2>
+{% macro sub_marker(group) %}
+<span class="pr-sub-marker pr-team-{{ team_colors.get(group.marker_side, 'both') }}" title="{{ group.from_label }} {{ group.text }}" aria-hidden="true"><span class="pr-sub-line"></span><span class="pr-sub-diamond"></span></span>
+{% endmacro %}
+{# Issue #544: 成績のまとめは勝敗の並びの直上に置き、見出しは付けない #}
+<section class="pr-section pr-results">
+  <div class="pr-summary pr-detail-summary">
+    <span>試合 <b>{{ room.total }}</b></span>
+    <span>勝-分-負 <b>{{ room.wdl }}</b></span>
+    <span>勝率 <b>{{ room.win_rate }}</b></span>
+    {% if goals_for_against %}<span>得点-失点 <b>{{ goals_for_against }}</b></span>{% endif %}
+    {% if interrupted_count %}<span>中断 <b>{{ interrupted_count }}</b></span>{% endif %}
+  </div>
+  {% if matches %}
+  {# Issue #547: 試合番号の数直線を引き、交代した試合の手前に交代の印を入れる #}
   <div class="pr-badges">
     {% for match in matches %}
-    <span class="pr-badge" style="background: {{ match.badge_color }}" title="{{ match.no }}試合目 {{ match.result_label }}">{{ match.badge_letter }}</span>
+    {% if lineup %}{% for group in lineup.groups if group.position == match.no - 1 %}{{ sub_marker(group) }}{% endfor %}{% endif %}
+    <span class="pr-badge-cell"><span class="pr-badge" style="background: {{ match.badge_color }}" title="{{ match.no }}試合目 {{ match.result_label }}">{{ match.badge_letter }}</span><span class="pr-badge-no">{{ match.no }}</span></span>
     {% endfor %}
+    {% if lineup %}{% for group in lineup.groups if group.position == matches|length %}{{ sub_marker(group) }}{% endfor %}{% endif %}
   </div>
+  {% if lineup and lineup.groups %}
+  <ul class="pr-sub-list">
+    {% for group in lineup.groups %}
+    <li><span class="pr-sub-diamond pr-team-{{ team_colors.get(group.marker_side, 'both') }}" aria-hidden="true"></span><b>{{ group.from_label }}</b>{% for item in group.marker_items %}<span class="pr-sub-item"><span class="pr-sub-side pr-team-{{ team_colors[item.side] }}">{{ item.side_label }}</span> {{ item.text }}</span>{% endfor %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% endif %}
 </section>
 
+{% if matches %}
 <section class="pr-section">
   <h2>勝ち越し数の推移</h2>
   <div class="pr-chart">
@@ -311,26 +338,33 @@
 </section>
 
 <section class="pr-section">
-  <h2>得点ランキング</h2>
-  {% if goal_ranking %}
+  <h2>選手ごとの記録</h2>
+  {% if player_records %}
+  {# Issue #546: 見出しを押すとその項目で並べ替える(もう一度押すと逆順) #}
   <div class="pr-table">
-    <div class="pr-table-inner pr-table-narrow">
-      <div class="pr-row pr-ranking-row pr-head">
-        <span>#</span><span>選手</span><span class="pr-num">ゴール</span><span class="pr-num">アシスト</span>
+    <div class="pr-table-inner pr-records" id="pr-records">
+      <div class="pr-row pr-records-row pr-head">
+        <span>#</span>
+        {% for key, label, numeric in (("name", "選手", false), ("played", "出場", true), ("goals", "ゴール", true), ("assists", "アシスト", true), ("ga", "G+A", true), ("rate", "出場時の勝率", true)) %}
+        <span{% if numeric %} class="pr-num"{% endif %}><button type="button" class="pr-sort" data-sort-key="{{ key }}"{% if key == "goals" %} aria-sort="descending"{% endif %}>{{ label }}<span class="pr-sort-arrow" aria-hidden="true">{% if key == "goals" %}▼{% endif %}</span></button></span>
+        {% endfor %}
       </div>
-      {% for player in goal_ranking %}
-      <div class="pr-row pr-ranking-row">
-        <span class="pr-muted">{{ player.rank }}</span>
-        <span class="pr-ranking-name"><span{% if player.unresolved %} class="pr-participant-unknown" title="読み取りで決まらなかった名前(読んだ名前ごとに数えています)"{% endif %}>{{ player.name }}{% if player.unresolved %}?{% endif %}</span>{% if player.bar_px %}<span class="pr-ranking-bar" style="width: {{ player.bar_px }}px"></span>{% endif %}</span>
-        <span class="pr-num pr-rate">{{ player.goals }}</span>
-        <span class="pr-num">{{ player.assists }}</span>
+      {% for player in player_records %}
+      <div class="pr-row pr-records-row pr-records-item" data-name="{{ player.name }}" data-played="{{ player.played if player.played is not none else '' }}" data-goals="{{ player.goals }}" data-assists="{{ player.assists }}" data-ga="{{ player.ga }}" data-rate="{{ player.rate if player.rate is not none else '' }}">
+        <span class="pr-muted pr-records-rank">{{ player.rank }}</span>
+        <span class="pr-records-name">{% if player.team %}<span class="pr-team-dot pr-team-{{ player.team }}"></span>{% endif %}<span{% if player.unresolved %} class="pr-participant-unknown" title="読み取りで決まらなかった名前(読んだ名前ごとに数えています)"{% endif %}>{{ player.name }}{% if player.unresolved %}?{% endif %}</span></span>
+        <span class="pr-num" data-col="played">{{ player.played if player.played is not none else "-" }}</span>
+        <span class="pr-num pr-sorted" data-col="goals">{{ player.goals }}</span>
+        <span class="pr-num" data-col="assists">{{ player.assists }}</span>
+        <span class="pr-num" data-col="ga">{{ player.ga }}</span>
+        <span class="pr-num" data-col="rate">{{ player.rate ~ "%" if player.rate is not none else "-" }}</span>
       </div>
       {% endfor %}
     </div>
   </div>
-  <p class="pr-note">ゴール・アシストに名前が出た人だけが並びます(チームの区別なし、オウンゴールは数えません)。「?」はプレイヤーに結び付いていない、読んだ名前のままの人です。</p>
+  <p class="pr-note">出場は、VS画面で名前を読んで誰か決まった試合の数です(読んでいない試合は数えません)。出場時の勝率は、その人のチームから見た勝ちの割合です。{% if lineup %}色の点は多く出た側のチームの色です。{% endif %}オウンゴールは数えません。「?」はプレイヤーに結び付いていない、読んだ名前のままの人です。</p>
   {% else %}
-  <p class="pr-note">記録されたゴールはありません。</p>
+  <p class="pr-note">記録されたゴール・出場者はありません。</p>
   {% endif %}
 </section>
 
@@ -368,7 +402,7 @@
       <div class="pr-participants">
         {% for side, label in (("mine", "自チーム"), ("opponent", "相手")) %}
         <div class="pr-participants-side">
-          <span class="pr-participants-label">{{ label }}{% if match.side_entries and match.side_entries[side] %}（{{ match.side_entries[side]|join("・") }}）{% endif %}</span>
+          <span class="pr-participants-label{% if lineup %} pr-team-{{ team_colors[side] }}{% endif %}">{% if lineup %}<span class="pr-team-dot"></span>{% endif %}{{ label }}{% if match.side_entries and match.side_entries[side] %}（{{ match.side_entries[side]|join("・") }}）{% endif %}</span>
           {% for person in match.participants[side] %}<span class="{{ 'pr-participant' if person.assigned else 'pr-participant pr-participant-unknown' }}"{% if not person.assigned %} title="まだ誰か決まっていません(読んだ名前)"{% endif %}>{{ person.name }}{% if not person.assigned %}?{% endif %}</span>{% else %}<span class="pr-muted">－</span>{% endfor %}
         </div>
         {% endfor %}
@@ -617,6 +651,48 @@
     if (opening) {
       document.getElementById("pr-title").focus();
     }
+  });
+})();
+<script>
+(function () {
+  // Issue #546: 選手ごとの記録の並べ替え。空欄(数えられない値)は常に最後に置く
+  var table = document.getElementById("pr-records");
+  if (!table) return;
+  var state = { key: "goals", desc: true };
+  function value(row, key) {
+    if (key === "name") return row.dataset.name;
+    return row.dataset[key] === "" ? null : Number(row.dataset[key]);
+  }
+  function compare(a, b) {
+    var av = value(a, state.key), bv = value(b, state.key);
+    if (av === null || bv === null) {
+      if (av !== bv) return av === null ? 1 : -1;
+    } else if (av !== bv) {
+      var order = state.key === "name" ? av.localeCompare(bv, "ja") : av - bv;
+      return state.desc ? -order : order;
+    }
+    return (value(b, "goals") - value(a, "goals")) || (value(b, "assists") - value(a, "assists"))
+      || a.dataset.name.localeCompare(b.dataset.name, "ja");
+  }
+  table.querySelectorAll(".pr-sort").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var key = button.dataset.sortKey;
+      state = key === state.key ? { key: key, desc: !state.desc } : { key: key, desc: key !== "name" };
+      var rows = Array.prototype.slice.call(table.querySelectorAll(".pr-records-item"));
+      rows.sort(compare).forEach(function (row, index) {
+        row.querySelector(".pr-records-rank").textContent = String(index + 1);
+        table.appendChild(row);
+      });
+      table.querySelectorAll(".pr-sort").forEach(function (other) {
+        var active = other.dataset.sortKey === state.key;
+        if (active) other.setAttribute("aria-sort", state.desc ? "descending" : "ascending");
+        else other.removeAttribute("aria-sort");
+        other.querySelector(".pr-sort-arrow").textContent = active ? (state.desc ? "▼" : "▲") : "";
+      });
+      table.querySelectorAll(".pr-records-item [data-col]").forEach(function (cell) {
+        cell.classList.toggle("pr-sorted", cell.dataset.col === state.key);
+      });
+    });
   });
 })();
 </script>

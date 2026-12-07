@@ -401,29 +401,58 @@ h1 {
     stroke-width: 2.5;
 }
 
-.pr-ranking-row {
-    grid-template-columns: 32px minmax(0, 1fr) 56px 64px;
+/* Issue #546: 選手ごとの記録 */
+.pr-records {
+    min-width: 600px;
+}
+
+.pr-records-row {
+    grid-template-columns: 32px minmax(0, 1fr) 56px 64px 72px 56px 96px;
     padding: 8px 14px;
 }
 
-.pr-ranking-name {
+.pr-records-name {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
 }
 
-.pr-ranking-name > span:first-child {
+.pr-records-name > span:last-child {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.pr-ranking-bar {
-    flex: none;
-    height: 6px;
-    border-radius: 3px;
-    background: #5ec8ff;
+.pr-records-name .pr-team-dot {
+    width: 8px;
+    height: 8px;
+}
+
+.pr-sort {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 0;
+    border: none;
+    background: none;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+}
+
+.pr-sort[aria-sort] {
+    color: #222;
+    font-weight: 700;
+}
+
+.pr-sort-arrow {
+    width: 10px;
+    font-size: 10px;
+}
+
+.pr-records-item .pr-sorted {
+    font-weight: 700;
 }
 
 .pr-goal-cell {
@@ -1228,10 +1257,6 @@ h1 {
     cursor: pointer;
 }
 
-.lu-chip-opponent {
-    border-color: #ecd3dc;
-    background: #fdf0f4;
-}
 
 .lu-bench-chip {
     background: #fff;
@@ -1364,4 +1389,202 @@ h1 {
 
 #lu-initial-form[hidden] {
     display: none;
+}
+
+/* Issue #547: 勝敗の並びに試合番号の数直線を引き、交代した試合の手前に印を入れる */
+.pr-results .pr-badges {
+    gap: 8px 0;
+    margin-top: 4px;
+}
+
+.pr-badge-cell {
+    width: 36px;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+}
+
+.pr-badge-no {
+    align-self: stretch;
+    border-top: 1px solid #9aa0a6;
+    padding-top: 3px;
+    text-align: center;
+    font-size: 11px;
+    color: #75797f;
+    font-variant-numeric: tabular-nums;
+}
+
+/* 交代の色は出場メンバーの枠の色(Issue #545のチームの色)と揃える */
+
+.pr-sub-marker {
+    width: 12px;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    margin-top: -4px;
+}
+
+.pr-sub-line {
+    width: 2px;
+    height: 46px;
+    border-radius: 1px;
+    background: var(--team-color);
+}
+
+.pr-sub-diamond {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    flex: none;
+    transform: rotate(45deg);
+    background: var(--team-color);
+}
+
+.pr-sub-list {
+    margin: 2px 0 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: #444;
+}
+
+.pr-sub-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+}
+
+.pr-sub-list b {
+    font-weight: 600;
+}
+
+.pr-sub-side {
+    font-weight: 700;
+    color: var(--team-color);
+}
+
+/* Issue #545: 大会の部屋の自チーム・相手チームの色(青/赤)。部屋を立てた側が青になる */
+.pr-team-blue {
+    --team-color: #2a6fdb;
+    --team-panel: #f3f7fe;
+    --team-border: #cfdcf5;
+    --team-chip-bg: #e6eefc;
+    --team-chip-border: #b9cdf3;
+}
+
+.pr-team-red {
+    --team-color: #d0453f;
+    --team-panel: #fdf4f4;
+    --team-border: #f1d2d0;
+    --team-chip-bg: #fbe7e6;
+    --team-chip-border: #efc0bd;
+}
+
+/* 両チームが同時に交代した印 */
+.pr-team-both {
+    --team-color: #5f6368;
+}
+
+.pr-team-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--team-color);
+}
+
+.lu-side.pr-team-blue,
+.lu-side.pr-team-red {
+    padding: 12px;
+    border: 1px solid var(--team-border);
+    border-radius: 6px;
+    background: var(--team-panel);
+}
+
+.lu-side .lu-side-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 700;
+    color: #444;
+}
+
+.lu-side :where(.lu-chip) {
+    border-color: var(--team-chip-border);
+    background: var(--team-chip-bg);
+}
+
+.lu-side :where(.lu-bench-chip) {
+    border-color: var(--team-chip-border);
+    background: #fff;
+}
+
+.lu-team-color {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+}
+
+.lu-team-color-label {
+    font-size: 12px;
+    color: #555;
+}
+
+.lu-team-color-buttons {
+    display: inline-flex;
+    border: 1px solid #c4c7cc;
+    border-radius: 16px;
+    overflow: hidden;
+}
+
+.lu-team-color-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    border: none;
+    background: #fff;
+    color: #333;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.lu-team-color-button + .lu-team-color-button {
+    border-left: 1px solid #c4c7cc;
+}
+
+.lu-team-color-button[aria-pressed="true"] {
+    background: var(--team-color);
+    color: #fff;
+}
+
+.lu-team-color-button[aria-pressed="true"] .pr-team-dot {
+    background: #fff;
+}
+
+.lu-team-color-auto {
+    border: none;
+    background: none;
+    padding: 0;
+    font: inherit;
+    font-size: 12px;
+    color: #1a73e8;
+    cursor: pointer;
+    text-decoration: underline;
+}
+
+.pr-participants-label.pr-team-blue,
+.pr-participants-label.pr-team-red {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
 }

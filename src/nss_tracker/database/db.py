@@ -638,6 +638,19 @@ def _migrate_private_rooms_add_tournament(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _migrate_private_rooms_add_mine_color(conn: sqlite3.Connection) -> None:
+    """Issue #545: private_roomsに自チームの色を手で選んだ値(mine_color、'blue'/'red')を足す。
+
+    NULLは自動(試合のVS画面のチームカラーから決める)。既存の部屋はNULL。
+    """
+    columns = {c["name"] for c in conn.execute("PRAGMA table_info(private_rooms)").fetchall()}
+    if "mine_color" in columns:
+        return
+    logger.info("private_roomsテーブルに自チームの色の列を追加しています")
+    conn.execute("ALTER TABLE private_rooms ADD COLUMN mine_color TEXT CHECK (mine_color IN ('blue', 'red'))")
+    conn.commit()
+
+
 def _migrate_private_rooms_add_setup_at(conn: sqlite3.Connection) -> None:
     """Issue #528: private_roomsに部屋の設定画面で作った時刻(setup_at)を足す。既存の部屋はNULL。"""
     columns = {c["name"] for c in conn.execute("PRAGMA table_info(private_rooms)").fetchall()}
@@ -776,6 +789,7 @@ def connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     tournament_db.ensure_schema(conn)
     _migrate_private_rooms_add_tournament(conn)
     _migrate_private_rooms_add_setup_at(conn)
+    _migrate_private_rooms_add_mine_color(conn)
     # Issue #528: 専用部屋のメンバー
     room_member_db.ensure_schema(conn)
     # Issue #529: 試合ごとの出場者・大会の部屋の対戦の組み合わせ
@@ -1611,6 +1625,8 @@ def split_private_room(conn: sqlite3.Connection, room_id: int, from_match_id: in
             "UPDATE matches SET private_room_id = ? WHERE private_room_id = ? AND id >= ?",
             (new_room_id, room_id, from_match_id),
         ).rowcount
+        # Issue #545: 手で選んだ自チームの色も引き継ぐ
+        conn.execute("UPDATE private_rooms SET mine_color = ? WHERE id = ?", (room["mine_color"], new_room_id))
         # Issue #528: 新しい部屋も同じメンバーで始める(入れ替わった人は部屋のページで直す)
         room_member_db.copy_room_members(conn, room_id, new_room_id)
         # Issue #529: 大会の部屋の対戦の組み合わせも同じにする
@@ -1670,6 +1686,23 @@ def merge_private_rooms(conn: sqlite3.Connection, earlier_room_id: int, later_ro
         later["host_name"],
         later["started_at"],
     )
+
+
+TEAM_COLORS = ("blue", "red")
+
+
+def set_private_room_mine_color(conn: sqlite3.Connection, room_id: int, mine_color: Optional[str]) -> None:
+    """部屋の自チームの色を手で選ぶ(Issue #545)。Noneで自動(VS画面のチームカラー)に戻す。"""
+    if mine_color is not None and mine_color not in TEAM_COLORS:
+        raise ValueError(f"自チームの色が正しくありません: {mine_color!r}")
+    with conn:
+        updated = conn.execute(
+            "UPDATE private_rooms SET mine_color = ?, updated_at = ? WHERE id = ?",
+            (mine_color, now_jst().isoformat(), room_id),
+        ).rowcount
+    if not updated:
+        raise ValueError(f"private_rooms.id={room_id} が見つかりません")
+    logger.info("専用部屋(private_rooms.id=%d)の自チームの色を%sにしました", room_id, mine_color or "自動")
 
 
 def update_private_room(

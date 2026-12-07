@@ -218,9 +218,22 @@ def room_lineup_context(conn: sqlite3.Connection, room, match_rows: list, partic
         position = next((index for index, t in enumerate(times) if _naive(t) >= at), len(times))
         pairs = [{"side": r[1], "out": r[2], "in": r[3]} for r in rows]
         form_rows = [*pairs, *({"side": side, "out": None, "in": None} for side in lineup_rules.SIDES)]
+        # Issue #547: 勝敗の並びの交代の印。チームごとに色を分けるため、組をチームごとに並べる
+        marker_items = [
+            {
+                "side": side,
+                "side_label": SIDE_LABELS[side],
+                "text": ", ".join(f"{names.get(p['out'], '?')} → {names.get(p['in'], '?')}" for p in pairs if p["side"] == side),
+            }
+            for side in lineup_rules.SIDES
+            if any(p["side"] == side for p in pairs)
+        ]
         groups.append(
             {
                 "key": effective_at,
+                "marker_items": marker_items,
+                # 両チームが同時に交代した印は、どちらの色にもしない
+                "marker_side": marker_items[0]["side"] if len(marker_items) == 1 else "both",
                 "position": position,
                 "from_label": f"{position + 1}試合目から" if position < len(times) else "次の試合から",
                 "from_value": str(match_rows[position]["id"]) if position < len(times) else "next",

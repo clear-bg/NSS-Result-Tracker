@@ -26,7 +26,7 @@ from nss_tracker.participants import Candidate, link_goal
 from nss_tracker.players import PlayerInput
 from nss_tracker.state.match_state import GoalEvent, MatchResult
 from nss_tracker.timeutil import JST
-from nss_tracker.web.server import _build_room_goal_ranking, create_app
+from nss_tracker.web.server import _build_room_player_records, create_app
 
 _BASE_TIME = datetime(2026, 12, 5, 21, 0, tzinfo=JST)
 
@@ -252,7 +252,7 @@ def test_goal_ranking_groups_by_player_and_marks_unresolved_names():
         _result(goals=[_goal(1, "たろう"), _goal(2, "たろ一", "はなこ"), _goal(3, "南"), _goal(4, None, own_goal=True)]),
     )
 
-    ranking = _build_room_goal_ranking(participant_db.fetch_room_goals(conn, room_id))
+    ranking = _build_room_player_records(participant_db.fetch_room_goals(conn, room_id))
 
     assert [(r["name"], r["unresolved"], r["goals"], r["assists"]) for r in ranking] == [
         ("たろう", False, 2, 0),
