@@ -144,14 +144,6 @@
   <form id="pr-split-form" method="post" action="/private-rooms/{{ room.id }}/split"></form>
 </div>
 
-<div class="pr-summary pr-detail-summary">
-  <span>試合 <b>{{ room.total }}</b></span>
-  <span>勝-分-負 <b>{{ room.wdl }}</b></span>
-  <span>勝率 <b>{{ room.win_rate }}</b></span>
-  {% if goals_for_against %}<span>得点-失点 <b>{{ goals_for_against }}</b></span>{% endif %}
-  {% if interrupted_count %}<span>中断 <b>{{ interrupted_count }}</b></span>{% endif %}
-</div>
-
 {% if unresolved_names %}
 {# Issue #530: 読み取りで決まらなかった名前を読んだ名前ごとにまとめて直す(Artifactのモックアップの案C) #}
 <section class="pr-section pl-unresolved">
@@ -283,16 +275,25 @@
 </section>
 {% endif %}
 
-{% if matches %}
-<section class="pr-section">
-  <h2>勝敗の並び</h2>
+{# Issue #544: 成績のまとめは勝敗の並びの直上に置き、見出しは付けない #}
+<section class="pr-section pr-results">
+  <div class="pr-summary pr-detail-summary">
+    <span>試合 <b>{{ room.total }}</b></span>
+    <span>勝-分-負 <b>{{ room.wdl }}</b></span>
+    <span>勝率 <b>{{ room.win_rate }}</b></span>
+    {% if goals_for_against %}<span>得点-失点 <b>{{ goals_for_against }}</b></span>{% endif %}
+    {% if interrupted_count %}<span>中断 <b>{{ interrupted_count }}</b></span>{% endif %}
+  </div>
+  {% if matches %}
   <div class="pr-badges">
     {% for match in matches %}
     <span class="pr-badge" style="background: {{ match.badge_color }}" title="{{ match.no }}試合目 {{ match.result_label }}">{{ match.badge_letter }}</span>
     {% endfor %}
   </div>
+  {% endif %}
 </section>
 
+{% if matches %}
 <section class="pr-section">
   <h2>勝ち越し数の推移</h2>
   <div class="pr-chart">
