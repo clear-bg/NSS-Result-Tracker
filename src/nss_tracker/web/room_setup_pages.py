@@ -118,20 +118,42 @@ class SideEntryError(ValueError):
 def side_entry_rows(
     conn: sqlite3.Connection, tournament_id: int, chosen: Optional[dict[str, list[int]]] = None
 ) -> list[dict]:
-    """対戦の組み合わせの入力欄の行(エントリーごと)。chosenがNoneなら既定(自分のチームを自チーム側)。"""
+    """対戦の組み合わせの入力欄の行(エントリーごと)。chosenがNoneなら既定(自分のチームを自チーム側)。
+
+    Issue #542: 入力欄はプレイヤー名で探してエントリーを選ぶため、メンバーの名前とエイリアスも持たせる。
+    エントリーの名前は仮の名前(「チーム1」等)のことが多いため、名前があるエントリーは
+    メンバーを添えた表示(summary)も持たせる。
+    """
+    aliases: dict[int, list[str]] = {}
+    for player_id, alias in conn.execute(
+        "SELECT a.player_id, a.alias FROM player_aliases a JOIN tournament_entry_members m "
+        "ON m.player_id = a.player_id WHERE m.tournament_id = ? ORDER BY a.id",
+        (tournament_id,),
+    ):
+        aliases.setdefault(player_id, []).append(alias)
     labels = participant_db.entry_labels(conn, tournament_id)
-    mine_flags = {
-        row[0]: bool(row[1])
-        for row in conn.execute("SELECT id, is_mine FROM tournament_entries WHERE tournament_id = ?", (tournament_id,))
-    }
     rows = []
-    for entry_id, label in labels.items():
+    for entry in tournament_db.fetch_entries(conn, tournament_id):
         if chosen is None:
-            mine, opponent = mine_flags.get(entry_id, False), False
+            mine, opponent = entry.is_mine, False
         else:
-            mine, opponent = entry_id in chosen.get("mine", []), entry_id in chosen.get("opponent", [])
+            mine, opponent = entry.id in chosen.get("mine", []), entry.id in chosen.get("opponent", [])
+        member_text = "・".join(member.name for member in entry.members)
+        label = labels.get(entry.id, "（名前未設定）")
         rows.append(
-            {"id": entry_id, "label": label, "is_mine": mine_flags.get(entry_id, False), "mine": mine, "opponent": opponent}
+            {
+                "id": entry.id,
+                "label": label,
+                # 名前が無いエントリーはlabel自体がメンバーの名前のため、重ねて出さない
+                "member_text": member_text if entry.name else "",
+                "summary": f"{label}（{member_text}）" if entry.name and member_text else label,
+                "members": [
+                    {"name": member.name, "aliases": aliases.get(member.player_id, [])} for member in entry.members
+                ],
+                "is_mine": entry.is_mine,
+                "mine": mine,
+                "opponent": opponent,
+            }
         )
     return rows
 

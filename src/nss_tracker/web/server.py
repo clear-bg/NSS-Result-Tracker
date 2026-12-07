@@ -2367,7 +2367,7 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
             has_choice = bool(chosen["mine"] or chosen["opponent"])
             side_entries = room_setup_pages.side_entry_rows(conn, row["tournament_id"], chosen if has_choice else None)
             side_summary = {
-                side: [entry["label"] for entry in side_entries if entry[side]] for side in ("mine", "opponent")
+                side: [entry["summary"] for entry in side_entries if entry[side]] for side in ("mine", "opponent")
             }
         # Issue #530: 読み取りで決まらなかった名前と、試合ごとに直す入力欄
         unresolved_names = room_link_pages.unresolved_rows(conn, room_id)

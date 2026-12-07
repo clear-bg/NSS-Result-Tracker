@@ -1,34 +1,217 @@
 {# Issue #529: 大会の部屋の対戦の組み合わせ(自チーム側・相手チーム側のエントリー)の入力欄。
-   部屋の設定画面(大会の新しい部屋)と部屋のページで使う。外側の<form>の中に置く。必要な値: side_entries #}
+   部屋の設定画面(大会の新しい部屋)と部屋のページで使う。外側の<form>の中に置く。必要な値: side_entries
+   Issue #542: 全エントリーの表+チェックボックスをやめ、プレイヤー名(エイリアスも)で探して
+   エントリーを追加する形にした(Artifactのモックアップの案Cをユーザーと選んだ)。エントリーの名前は
+   仮の名前のことが多いため、プレイヤー名で探す。選んだエントリーはhidden inputで送る(送信の形は従来どおり) #}
+{% macro side_chip(entry, field) -%}
+<span class="rs-chip" data-entry-id="{{ entry.id }}"><input type="hidden" name="{{ field }}" value="{{ entry.id }}"><span class="rs-chip-label">{{ entry.label }}</span>{% if entry.is_mine %}<span class="rs-mine">自分</span>{% endif %}{% if entry.member_text %}<span class="rs-chip-members">{{ entry.member_text }}</span>{% endif %}<button type="button" class="rs-chip-remove" aria-label="{{ entry.label }}を外す">×</button></span>
+{%- endmacro %}
 <div class="rs-sides">
-  <div class="pr-table">
-    <div class="pr-table-inner pr-table-narrow">
-      <div class="pr-row rs-row pr-head"><span>エントリー</span><span>自チーム側</span><span>相手チーム側</span></div>
-      {% for entry in side_entries %}
-      <div class="pr-row rs-row">
-        <span>{{ entry.label }}{% if entry.is_mine %}<span class="rs-mine">自分</span>{% endif %}</span>
-        <label class="rs-check"><input type="checkbox" name="mine_entry" value="{{ entry.id }}"{% if entry.mine %} checked{% endif %} aria-label="{{ entry.label }}を自チーム側にする"></label>
-        <label class="rs-check"><input type="checkbox" name="opponent_entry" value="{{ entry.id }}"{% if entry.opponent %} checked{% endif %} aria-label="{{ entry.label }}を相手チーム側にする"></label>
+  <script type="application/json" class="rs-data">{{ side_entries|tojson }}</script>
+  <div class="rs-picker-box">
+    {% for side, field, label, empty_text in [
+      ("mine", "mine_entry", "自チーム側", "選ばない（「自分」のエントリーから探します）"),
+      ("opponent", "opponent_entry", "相手チーム側", "指定しない（自チーム側以外の全エントリーから探します）"),
+    ] %}
+    {% set chosen = side_entries|selectattr(side)|list %}
+    <div class="rs-picker" data-side="{{ side }}" data-field="{{ field }}">
+      <span class="rs-picker-label">{{ label }}</span>
+      <div class="rs-picker-body">
+        <div class="rs-chips">
+          {% for entry in chosen %}{{ side_chip(entry, field) }}{% endfor %}
+          <span class="rs-chips-empty"{% if chosen %} hidden{% endif %}>{{ empty_text }}</span>
+        </div>
+        <div class="rs-search">
+          <input type="text" class="rs-search-input" placeholder="プレイヤー名で探す" autocomplete="off" aria-label="{{ label }}に追加するエントリーをプレイヤー名で探す">
+          <div class="rs-results" hidden></div>
+        </div>
       </div>
-      {% endfor %}
     </div>
+    {% endfor %}
   </div>
-  <p class="pr-note">VS画面で読んだ名前を、ここで選んだエントリーのメンバーに割り当てます。自チーム側を選ばなければ「自分」のエントリー、相手チーム側を選ばなければ自チーム側以外の全エントリーから探します。相手が変わったら新しい部屋にしてください。</p>
+  <p class="pr-note">プレイヤー名(エイリアスも)で探し、そのプレイヤーがいるエントリーを追加します。VS画面で読んだ名前を、ここで選んだエントリーのメンバーに割り当てます。自チーム側を選ばなければ「自分」のエントリー、相手チーム側を選ばなければ自チーム側以外の全エントリーから探します。相手が変わったら新しい部屋にしてください。</p>
 </div>
 <script>
 (function () {
-  // 同じエントリーを両方の陣営には選べないようにする(サーバー側でも確かめる)
-  document.querySelectorAll(".rs-sides .rs-row").forEach(function (row) {
-    var boxes = row.querySelectorAll('input[type="checkbox"]');
-    if (boxes.length !== 2) {
+  var root = document.querySelector(".rs-sides");
+  if (!root) {
+    return;
+  }
+  var entries = JSON.parse(root.querySelector(".rs-data").textContent);
+  var byId = {};
+  entries.forEach(function (entry) {
+    byId[entry.id] = entry;
+  });
+  var pickers = Array.prototype.slice.call(root.querySelectorAll(".rs-picker"));
+  // 照合はplayers.name_keyと同じ考え方(NFKC+大文字/小文字を区別しない)
+  function norm(text) {
+    return (text || "").normalize("NFKC").trim().toLowerCase();
+  }
+  function chosenIds(picker) {
+    return Array.prototype.map.call(picker.querySelectorAll(".rs-chip"), function (chip) {
+      return Number(chip.dataset.entryId);
+    });
+  }
+  function otherPicker(picker) {
+    return pickers.filter(function (p) {
+      return p !== picker;
+    })[0];
+  }
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) {
+      node.className = className;
+    }
+    if (text !== undefined) {
+      node.textContent = text;
+    }
+    return node;
+  }
+  function updateEmpty(picker) {
+    picker.querySelector(".rs-chips-empty").hidden = picker.querySelectorAll(".rs-chip").length > 0;
+  }
+  function addChip(picker, entry) {
+    var chip = el("span", "rs-chip");
+    chip.dataset.entryId = entry.id;
+    var input = el("input");
+    input.type = "hidden";
+    input.name = picker.dataset.field;
+    input.value = entry.id;
+    chip.appendChild(input);
+    chip.appendChild(el("span", "rs-chip-label", entry.label));
+    if (entry.is_mine) {
+      chip.appendChild(el("span", "rs-mine", "自分"));
+    }
+    if (entry.member_text) {
+      chip.appendChild(el("span", "rs-chip-members", entry.member_text));
+    }
+    var remove = el("button", "rs-chip-remove", "×");
+    remove.type = "button";
+    remove.setAttribute("aria-label", entry.label + "を外す");
+    chip.appendChild(remove);
+    picker.querySelector(".rs-chips").insertBefore(chip, picker.querySelector(".rs-chips-empty"));
+    updateEmpty(picker);
+  }
+  // 入力に当たるエントリーを探す。メンバーの名前・エイリアス・エントリーの名前のどれかに含まれれば当たり
+  function search(picker, query) {
+    var q = norm(query);
+    if (!q) {
+      return [];
+    }
+    var own = chosenIds(picker);
+    var other = chosenIds(otherPicker(picker));
+    var results = [];
+    entries.forEach(function (entry) {
+      if (own.indexOf(entry.id) !== -1) {
+        return;
+      }
+      var hit = false;
+      var members = entry.members.map(function (member) {
+        var alias = null;
+        var memberHit = norm(member.name).indexOf(q) !== -1;
+        if (!memberHit) {
+          alias = member.aliases.filter(function (a) {
+            return norm(a).indexOf(q) !== -1;
+          })[0] || null;
+          memberHit = alias !== null;
+        }
+        hit = hit || memberHit;
+        return { name: member.name, hit: memberHit, alias: alias };
+      });
+      if (!hit && norm(entry.label).indexOf(q) === -1) {
+        return;
+      }
+      results.push({ entry: entry, members: members, disabled: other.indexOf(entry.id) !== -1 });
+    });
+    return results;
+  }
+  function render(picker) {
+    var input = picker.querySelector(".rs-search-input");
+    var box = picker.querySelector(".rs-results");
+    box.textContent = "";
+    if (!norm(input.value) || document.activeElement !== input) {
+      box.hidden = true;
       return;
     }
-    boxes.forEach(function (box, index) {
-      box.addEventListener("change", function () {
-        if (box.checked) {
-          boxes[1 - index].checked = false;
+    var results = search(picker, input.value);
+    var otherLabel = picker.dataset.side === "mine" ? "相手チーム側に入っています" : "自チーム側に入っています";
+    results.forEach(function (result) {
+      var button = el("button", "rs-result");
+      button.type = "button";
+      button.disabled = result.disabled;
+      button.dataset.entryId = result.entry.id;
+      var name = el("span", "rs-result-name", result.entry.label);
+      if (result.entry.is_mine) {
+        name.appendChild(el("span", "rs-mine", "自分"));
+      }
+      button.appendChild(name);
+      var members = el("span", "rs-result-members");
+      result.members.forEach(function (member, index) {
+        if (index > 0) {
+          members.appendChild(el("span", "rs-result-sep", "・"));
         }
+        var text = member.alias ? member.name + "（" + member.alias + "）" : member.name;
+        members.appendChild(member.hit ? el("mark", "rs-result-hit", text) : el("span", null, text));
       });
+      button.appendChild(members);
+      if (result.disabled) {
+        button.appendChild(el("span", "rs-result-note", otherLabel));
+      }
+      box.appendChild(button);
+    });
+    if (!results.length) {
+      box.appendChild(el("p", "rs-results-none", "そのプレイヤーがいるエントリーは見つかりません"));
+    }
+    box.hidden = false;
+  }
+  pickers.forEach(function (picker) {
+    var input = picker.querySelector(".rs-search-input");
+    var box = picker.querySelector(".rs-results");
+    function choose(entryId) {
+      addChip(picker, byId[entryId]);
+      input.value = "";
+      render(picker);
+      input.focus();
+    }
+    input.addEventListener("input", function () {
+      render(picker);
+    });
+    input.addEventListener("focus", function () {
+      render(picker);
+    });
+    input.addEventListener("blur", function () {
+      box.hidden = true;
+    });
+    input.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") {
+        // 入力中のEnterで保存しない。候補の先頭(選べるもの)を追加する
+        event.preventDefault();
+        var first = box.querySelector(".rs-result:not([disabled])");
+        if (!box.hidden && first) {
+          choose(Number(first.dataset.entryId));
+        }
+      } else if (event.key === "Escape") {
+        input.value = "";
+        render(picker);
+      }
+    });
+    // 候補を押したときに入力欄からフォーカスが外れて一覧が閉じないようにする
+    box.addEventListener("mousedown", function (event) {
+      event.preventDefault();
+    });
+    box.addEventListener("click", function (event) {
+      var button = event.target.closest(".rs-result");
+      if (button && !button.disabled) {
+        choose(Number(button.dataset.entryId));
+      }
+    });
+    picker.querySelector(".rs-chips").addEventListener("click", function (event) {
+      var remove = event.target.closest(".rs-chip-remove");
+      if (remove) {
+        remove.closest(".rs-chip").remove();
+        updateEmpty(picker);
+        input.focus();
+      }
     });
   });
 })();
