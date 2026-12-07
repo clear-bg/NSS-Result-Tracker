@@ -317,12 +317,51 @@ def _results_section(page):
     return page[start : page.index("</section>", start)]
 
 
-def test_room_page_puts_the_summary_right_above_the_badges(client):
+def test_room_page_puts_the_summary_right_above_the_badges_with_match_numbers(client):
     test_client, _, room_id, _, _ = client
     page = test_client.get(f"/private-rooms/{room_id}").text
     section = _results_section(page)
-    # 見出しは付けず、まとめの直下に勝敗の丸を並べる
+    # 見出しは付けず、まとめの直下に勝敗の丸と試合番号を並べる
     assert "勝敗の並び" not in page
     assert section.index("勝-分-負") < section.index('class="pr-badges"')
-    assert section.count('class="pr-badge"') == 2
+    assert section.count('class="pr-badge-no">') == 2
+    assert 'class="pr-badge-no">2</span>' in section
+    # 交代が無ければ印も一覧も出さない
+    assert "pr-sub-marker" not in section and "pr-sub-list" not in section
 
+
+def test_room_page_marks_where_substitutions_happen_in_the_badges(client):
+    test_client, db_path, room_id, (_, second), ids = client
+    test_client.post(
+        f"/private-rooms/{room_id}/substitutions",
+        data={"sub_side_0": "mine", "sub_out_0": str(ids["さくら"]), "sub_in_0": str(ids["けんた"])},
+    )
+    section = _results_section(test_client.get(f"/private-rooms/{room_id}").text)
+    # 次の試合からの交代は、最後の試合の後ろに自チームの色の印を付ける
+    assert section.index('class="pr-badge-no">2</span>') < section.index("pr-sub-marker pr-sub-mine")
+    assert "次の試合から" in section and "さくら → けんた" in section
+
+    # 2試合目からに直すと、1試合目と2試合目の間に印が移る
+    conn = connect(str(db_path))
+    key = conn.execute("SELECT effective_at FROM private_room_lineup_events WHERE effective_at IS NOT NULL").fetchone()[0]
+    conn.close()
+    test_client.post(
+        f"/private-rooms/{room_id}/substitutions/edit",
+        data={
+            "key": key,
+            "from": str(second),
+            "sub_side_0": "mine",
+            "sub_out_0": str(ids["さくら"]),
+            "sub_in_0": str(ids["けんた"]),
+            "sub_side_1": "opponent",
+            "sub_out_1": str(ids[OPPONENT[0]]),
+            "sub_in_1": str(ids[OPPONENT[4]]),
+        },
+    )
+    section = _results_section(test_client.get(f"/private-rooms/{room_id}").text)
+    marker = section.index("pr-sub-marker")
+    assert section.index('class="pr-badge-no">1</span>') < marker < section.index('class="pr-badge-no">2</span>')
+    # 両チームが同時に交代した印はどちらの色にもせず、一覧ではチームごとに色を分ける
+    assert "pr-sub-marker pr-sub-both" in section
+    assert 'pr-sub-side pr-sub-mine">自チーム</span> さくら → けんた' in section
+    assert f'pr-sub-side pr-sub-opponent">相手</span> {OPPONENT[0]} → {OPPONENT[4]}' in section
