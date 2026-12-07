@@ -1,5 +1,6 @@
 """Issue #509/#511: 専用部屋一覧ページ・個別ページのテスト。"""
 
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -546,3 +547,30 @@ def test_private_room_split_and_merge_blocked_while_in_progress(client_and_conn,
     page = client.get(f"/private-rooms/{room_a}").text
     assert "試合の処理中は部屋を分ける・つなげる操作ができません" in page
     assert "disabled>ここから分ける" in page
+
+
+_STATIC_DIR = Path(__file__).resolve().parents[1] / "src" / "nss_tracker" / "web" / "static"
+_TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "src" / "nss_tracker" / "web" / "templates"
+
+
+def test_hidden_elements_in_room_page_are_not_overridden_by_display_rules():
+    """Issue #540: hidden属性で隠す要素のクラスにdisplay指定があれば、[hidden]の打ち消しも要る。
+
+    .rm-form { display: flex; } がhidden属性より優先され、編集欄が最初から開いていた。
+    """
+    css = (_STATIC_DIR / "private_rooms.css").read_text(encoding="utf-8")
+    missing = []
+    for template in ("private_room.html", "_room_lineup_form.html"):
+        text = (_TEMPLATES_DIR / template).read_text(encoding="utf-8")
+        for tag in re.findall(r"<[a-z]+\b[^>]*\bhidden\b[^>]*>", text):
+            class_match = re.search(r'class="([^"{]+)"', tag)
+            if class_match is None:
+                continue
+            for name in class_match.group(1).split():
+                rule = re.search(r"(?:^|\n)\." + re.escape(name) + r"\s*\{([^}]*)\}", css)
+                if rule is None or "display" not in rule.group(1):
+                    continue
+                if not re.search(r"\." + re.escape(name) + r"\[hidden\]", css):
+                    missing.append(f"{template}: .{name}")
+
+    assert missing == []
