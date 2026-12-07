@@ -233,6 +233,7 @@ from nss_tracker.database.db import (
     merge_private_rooms,
     set_match_excluded,
     split_private_room,
+    set_private_room_mine_color,
     set_private_room_tournament,
     update_private_room,
     delete_rank_warning_ack,
@@ -2283,6 +2284,39 @@ def _build_room_run_chart(results: list[str]) -> dict:
     }
 
 
+def _room_team_colors(mine_color: Optional[str], match_rows: list[sqlite3.Row]) -> dict:
+    """部屋の自チーム・相手チームの色(Issue #545)。'blue'/'red'で返す。
+
+    手で選んだ色(private_rooms.mine_color)があればそれを使う。無ければ部屋の試合のVS画面の
+    自チームのチームカラーを青系/ピンク系に分類し(_normalize_team_color、Issue #424)、多い方に
+    する(同数なら後の試合の色)。ゲームのピンク系を赤として扱う。分からなければ青にする。
+    """
+    source = "manual"
+    if mine_color is None:
+        counts = {"blue": 0, "red": 0}
+        latest = None
+        for match in match_rows:
+            color = {_TEAM_COLOR_BLUE: "blue", _TEAM_COLOR_PINK: "red"}.get(
+                _normalize_team_color(match["mine_team_color"])
+            )
+            if color is not None:
+                counts[color] += 1
+                latest = color
+        if latest is None:
+            mine_color, source = "blue", "unknown"
+        else:
+            if counts["blue"] != counts["red"]:
+                mine_color = "blue" if counts["blue"] > counts["red"] else "red"
+            else:
+                mine_color = latest
+            source = "auto"
+    return {
+        "mine": mine_color,
+        "opponent": "red" if mine_color == "blue" else "blue",
+        "source": source,
+    }
+
+
 def _build_room_goal_ranking(goal_rows: list[sqlite3.Row]) -> list[dict]:
     """得点者・アシスト者ごとのゴール数・アシスト数(Issue #511/#530)。
 
@@ -2375,6 +2409,8 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
         fix_forms = room_link_pages.match_fix_forms(conn, room_id, [match["id"] for match in match_rows])
         # Issue #536: 大会の部屋の出場メンバーと交代
         lineup = room_lineup_pages.room_lineup_context(conn, row, match_rows, participant_rows)
+        # Issue #545: 出場メンバー等の自チーム・相手チームの色
+        mine_color = conn.execute("SELECT mine_color FROM private_rooms WHERE id = ?", (room_id,)).fetchone()[0]
     finally:
         conn.close()
     goal_counts: dict[int, int] = {}
@@ -2428,6 +2464,7 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
         "unresolved_names": unresolved_names,
         "link_choices": link_choices,
         "lineup": lineup,
+        "team_colors": _room_team_colors(mine_color, match_rows),
         # 編集欄の初期値。開始時刻は入力済みの値だけを入れ、自動の場合は空欄にする
         "edit_started_at": (
             datetime.fromisoformat(started_at_value).astimezone(JST).strftime("%Y-%m-%dT%H:%M")
@@ -3264,6 +3301,22 @@ def create_app(db_path: Path) -> FastAPI:
         finally:
             conn.close()
         return _link_redirect(room_id, "links_saved", failures, f"&fix_match={match_id}")
+
+    @app.post("/private-rooms/{room_id}/team-color")
+    def private_room_team_color(room_id: int, mine_color: str = Form("")):
+        """自チームの色を手で選ぶ(Issue #545)。'auto'で自動(VS画面のチームカラー)に戻す。"""
+        value = None if mine_color == "auto" else mine_color
+        conn = _connect(db_path)
+        try:
+            if fetch_private_room(conn, room_id) is None:
+                raise HTTPException(status_code=404, detail="専用部屋が見つかりません")
+            try:
+                set_private_room_mine_color(conn, room_id, value)
+            except ValueError as error:
+                return RedirectResponse(f"/private-rooms/{room_id}?error={quote(str(error))}#lineup", status_code=303)
+        finally:
+            conn.close()
+        return RedirectResponse(f"/private-rooms/{room_id}#lineup", status_code=303)
 
     @app.post("/private-rooms/{room_id}/split")
     def private_room_split(room_id: int, match_id: int = Form(...)):

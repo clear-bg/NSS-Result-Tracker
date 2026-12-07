@@ -1228,10 +1228,6 @@ h1 {
     cursor: pointer;
 }
 
-.lu-chip-opponent {
-    border-color: #ecd3dc;
-    background: #fdf0f4;
-}
 
 .lu-bench-chip {
     background: #fff;
@@ -1390,10 +1386,7 @@ h1 {
     font-variant-numeric: tabular-nums;
 }
 
-/* 交代の色は出場メンバーの枠の色(自チーム=青、相手チーム=赤)と揃える */
-.pr-sub-mine { --pr-sub-color: #2a6fdb; }
-.pr-sub-opponent { --pr-sub-color: #d0453f; }
-.pr-sub-both { --pr-sub-color: #5f6368; }
+/* 交代の色は出場メンバーの枠の色(Issue #545のチームの色)と揃える */
 
 .pr-sub-marker {
     width: 12px;
@@ -1408,7 +1401,7 @@ h1 {
     width: 2px;
     height: 46px;
     border-radius: 1px;
-    background: var(--pr-sub-color);
+    background: var(--team-color);
 }
 
 .pr-sub-diamond {
@@ -1417,7 +1410,7 @@ h1 {
     height: 8px;
     flex: none;
     transform: rotate(45deg);
-    background: var(--pr-sub-color);
+    background: var(--team-color);
 }
 
 .pr-sub-list {
@@ -1444,5 +1437,125 @@ h1 {
 
 .pr-sub-side {
     font-weight: 700;
-    color: var(--pr-sub-color);
+    color: var(--team-color);
+}
+
+/* Issue #545: 大会の部屋の自チーム・相手チームの色(青/赤)。部屋を立てた側が青になる */
+.pr-team-blue {
+    --team-color: #2a6fdb;
+    --team-panel: #f3f7fe;
+    --team-border: #cfdcf5;
+    --team-chip-bg: #e6eefc;
+    --team-chip-border: #b9cdf3;
+}
+
+.pr-team-red {
+    --team-color: #d0453f;
+    --team-panel: #fdf4f4;
+    --team-border: #f1d2d0;
+    --team-chip-bg: #fbe7e6;
+    --team-chip-border: #efc0bd;
+}
+
+/* 両チームが同時に交代した印 */
+.pr-team-both {
+    --team-color: #5f6368;
+}
+
+.pr-team-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--team-color);
+}
+
+.lu-side.pr-team-blue,
+.lu-side.pr-team-red {
+    padding: 12px;
+    border: 1px solid var(--team-border);
+    border-radius: 6px;
+    background: var(--team-panel);
+}
+
+.lu-side .lu-side-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 700;
+    color: #444;
+}
+
+.lu-side :where(.lu-chip) {
+    border-color: var(--team-chip-border);
+    background: var(--team-chip-bg);
+}
+
+.lu-side :where(.lu-bench-chip) {
+    border-color: var(--team-chip-border);
+    background: #fff;
+}
+
+.lu-team-color {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+}
+
+.lu-team-color-label {
+    font-size: 12px;
+    color: #555;
+}
+
+.lu-team-color-buttons {
+    display: inline-flex;
+    border: 1px solid #c4c7cc;
+    border-radius: 16px;
+    overflow: hidden;
+}
+
+.lu-team-color-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    border: none;
+    background: #fff;
+    color: #333;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.lu-team-color-button + .lu-team-color-button {
+    border-left: 1px solid #c4c7cc;
+}
+
+.lu-team-color-button[aria-pressed="true"] {
+    background: var(--team-color);
+    color: #fff;
+}
+
+.lu-team-color-button[aria-pressed="true"] .pr-team-dot {
+    background: #fff;
+}
+
+.lu-team-color-auto {
+    border: none;
+    background: none;
+    padding: 0;
+    font: inherit;
+    font-size: 12px;
+    color: #1a73e8;
+    cursor: pointer;
+    text-decoration: underline;
+}
+
+.pr-participants-label.pr-team-blue,
+.pr-participants-label.pr-team-red {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
 }

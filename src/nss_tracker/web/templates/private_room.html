@@ -235,17 +235,30 @@
     <h2>出場メンバー</h2>
     {% if lineup.has_lineup %}
     <span class="pr-note">{{ lineup.next_match_no }}試合目(次の試合)から</span>
+    {% endif %}
+    {# Issue #545: 自チームの色。VS画面のチームカラーから自動で決め、違っていれば手で切り替える #}
+    <form class="lu-team-color" method="post" action="/private-rooms/{{ room.id }}/team-color" role="group" aria-label="自チームの色">
+      <span class="lu-team-color-label">自チームの色</span>
+      <span class="lu-team-color-buttons">
+        {% for color, color_label in (("blue", "青"), ("red", "赤")) %}
+        <button type="submit" name="mine_color" value="{{ color }}" class="lu-team-color-button pr-team-{{ color }}" aria-pressed="{{ 'true' if team_colors.mine == color else 'false' }}"><span class="pr-team-dot"></span>{{ color_label }}</button>
+        {% endfor %}
+      </span>
+      {% if team_colors.source == "manual" %}<button type="submit" name="mine_color" value="auto" class="lu-team-color-auto">自動に戻す</button>{% endif %}
+    </form>
+    {% if lineup.has_lineup %}
     <button type="button" class="pr-edit-toggle lu-toggle" data-target="lu-initial-form" data-open-label="閉じる" data-closed-label="最初の出場メンバーを直す" aria-expanded="false" aria-controls="lu-initial-form">最初の出場メンバーを直す</button>
     {% endif %}
   </div>
+  <p class="pr-note">{% if team_colors.source == "manual" %}自チームの色は手で選んだものです。{% elif team_colors.source == "auto" %}自チームの色はVS画面のチームカラーから自動で決めました。違っていれば切り替えてください。{% else %}VS画面のチームカラーが分からないため、自チームを青にしています。{% endif %}</p>
   {% if lineup_error %}<p class="pr-message pr-message-error">{{ lineup_error }}</p>{% endif %}
   {% if lineup.has_lineup %}
   <form class="lu-live" id="lu-live-form" method="post" action="/private-rooms/{{ room.id }}/substitutions">
     <p class="pr-note">交代するときは、抜ける人の名前を押し、控えから入る人を押して「記録」。記録した後の試合から効きます(試合中に押したら次の試合から)。</p>
     <div class="lu-sides">
       {% for side in lineup.sides %}
-      <div class="lu-side">
-        <span class="lu-side-label">{{ side.label }}</span>
+      <div class="lu-side pr-team-{{ team_colors[side.side] }}">
+        <span class="lu-side-label"><span class="pr-team-dot"></span>{{ side.label }}</span>
         <div class="lu-chips">
           {% for player in side.playing %}<button type="button" class="lu-chip lu-chip-{{ side.side }} lu-playing" data-side="{{ side.side }}" data-id="{{ player.id }}" data-name="{{ player.name }}">{{ player.name }}</button>{% else %}<span class="pr-muted">未設定</span>{% endfor %}
         </div>
@@ -276,7 +289,7 @@
 {% endif %}
 
 {% macro sub_marker(group) %}
-<span class="pr-sub-marker pr-sub-{{ group.marker_side }}" title="{{ group.from_label }} {{ group.text }}" aria-hidden="true"><span class="pr-sub-line"></span><span class="pr-sub-diamond"></span></span>
+<span class="pr-sub-marker pr-team-{{ team_colors.get(group.marker_side, 'both') }}" title="{{ group.from_label }} {{ group.text }}" aria-hidden="true"><span class="pr-sub-line"></span><span class="pr-sub-diamond"></span></span>
 {% endmacro %}
 {# Issue #544: 成績のまとめは勝敗の並びの直上に置き、見出しは付けない #}
 <section class="pr-section pr-results">
@@ -299,7 +312,7 @@
   {% if lineup and lineup.groups %}
   <ul class="pr-sub-list">
     {% for group in lineup.groups %}
-    <li><span class="pr-sub-diamond pr-sub-{{ group.marker_side }}" aria-hidden="true"></span><b>{{ group.from_label }}</b>{% for item in group.marker_items %}<span class="pr-sub-item"><span class="pr-sub-side pr-sub-{{ item.side }}">{{ item.side_label }}</span> {{ item.text }}</span>{% endfor %}</li>
+    <li><span class="pr-sub-diamond pr-team-{{ team_colors.get(group.marker_side, 'both') }}" aria-hidden="true"></span><b>{{ group.from_label }}</b>{% for item in group.marker_items %}<span class="pr-sub-item"><span class="pr-sub-side pr-team-{{ team_colors[item.side] }}">{{ item.side_label }}</span> {{ item.text }}</span>{% endfor %}</li>
     {% endfor %}
   </ul>
   {% endif %}
@@ -382,7 +395,7 @@
       <div class="pr-participants">
         {% for side, label in (("mine", "自チーム"), ("opponent", "相手")) %}
         <div class="pr-participants-side">
-          <span class="pr-participants-label">{{ label }}{% if match.side_entries and match.side_entries[side] %}（{{ match.side_entries[side]|join("・") }}）{% endif %}</span>
+          <span class="pr-participants-label{% if lineup %} pr-team-{{ team_colors[side] }}{% endif %}">{% if lineup %}<span class="pr-team-dot"></span>{% endif %}{{ label }}{% if match.side_entries and match.side_entries[side] %}（{{ match.side_entries[side]|join("・") }}）{% endif %}</span>
           {% for person in match.participants[side] %}<span class="{{ 'pr-participant' if person.assigned else 'pr-participant pr-participant-unknown' }}"{% if not person.assigned %} title="まだ誰か決まっていません(読んだ名前)"{% endif %}>{{ person.name }}{% if not person.assigned %}?{% endif %}</span>{% else %}<span class="pr-muted">－</span>{% endfor %}
         </div>
         {% endfor %}
