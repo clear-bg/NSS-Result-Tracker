@@ -309,3 +309,20 @@ def test_setup_page_saves_the_initial_lineup(client, monkeypatch):
     conn.close()
     assert [e.in_player_id for e in events if e.side == "mine"] == [ids[n] for n in MINE[1:5]]
     assert [e.in_player_id for e in events if e.side == "opponent"] == [ids["タマ"]]
+
+
+def _results_section(page):
+    """成績のまとめと勝敗の並びの部分(Issue #544/#547)。"""
+    start = page.index('<section class="pr-section pr-results">')
+    return page[start : page.index("</section>", start)]
+
+
+def test_room_page_puts_the_summary_right_above_the_badges(client):
+    test_client, _, room_id, _, _ = client
+    page = test_client.get(f"/private-rooms/{room_id}").text
+    section = _results_section(page)
+    # 見出しは付けず、まとめの直下に勝敗の丸を並べる
+    assert "勝敗の並び" not in page
+    assert section.index("勝-分-負") < section.index('class="pr-badges"')
+    assert section.count('class="pr-badge"') == 2
+
