@@ -1365,3 +1365,84 @@ h1 {
 #lu-initial-form[hidden] {
     display: none;
 }
+
+/* Issue #547: 勝敗の並びに試合番号の数直線を引き、交代した試合の手前に印を入れる */
+.pr-results .pr-badges {
+    gap: 8px 0;
+    margin-top: 4px;
+}
+
+.pr-badge-cell {
+    width: 36px;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+}
+
+.pr-badge-no {
+    align-self: stretch;
+    border-top: 1px solid #9aa0a6;
+    padding-top: 3px;
+    text-align: center;
+    font-size: 11px;
+    color: #75797f;
+    font-variant-numeric: tabular-nums;
+}
+
+/* 交代の色は出場メンバーの枠の色(自チーム=青、相手チーム=赤)と揃える */
+.pr-sub-mine { --pr-sub-color: #2a6fdb; }
+.pr-sub-opponent { --pr-sub-color: #d0453f; }
+.pr-sub-both { --pr-sub-color: #5f6368; }
+
+.pr-sub-marker {
+    width: 12px;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    margin-top: -4px;
+}
+
+.pr-sub-line {
+    width: 2px;
+    height: 46px;
+    border-radius: 1px;
+    background: var(--pr-sub-color);
+}
+
+.pr-sub-diamond {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    flex: none;
+    transform: rotate(45deg);
+    background: var(--pr-sub-color);
+}
+
+.pr-sub-list {
+    margin: 2px 0 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: #444;
+}
+
+.pr-sub-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+}
+
+.pr-sub-list b {
+    font-weight: 600;
+}
+
+.pr-sub-side {
+    font-weight: 700;
+    color: var(--pr-sub-color);
+}

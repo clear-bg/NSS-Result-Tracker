@@ -275,6 +275,9 @@
 </section>
 {% endif %}
 
+{% macro sub_marker(group) %}
+<span class="pr-sub-marker pr-sub-{{ group.marker_side }}" title="{{ group.from_label }} {{ group.text }}" aria-hidden="true"><span class="pr-sub-line"></span><span class="pr-sub-diamond"></span></span>
+{% endmacro %}
 {# Issue #544: 成績のまとめは勝敗の並びの直上に置き、見出しは付けない #}
 <section class="pr-section pr-results">
   <div class="pr-summary pr-detail-summary">
@@ -285,11 +288,21 @@
     {% if interrupted_count %}<span>中断 <b>{{ interrupted_count }}</b></span>{% endif %}
   </div>
   {% if matches %}
+  {# Issue #547: 試合番号の数直線を引き、交代した試合の手前に交代の印を入れる #}
   <div class="pr-badges">
     {% for match in matches %}
-    <span class="pr-badge" style="background: {{ match.badge_color }}" title="{{ match.no }}試合目 {{ match.result_label }}">{{ match.badge_letter }}</span>
+    {% if lineup %}{% for group in lineup.groups if group.position == match.no - 1 %}{{ sub_marker(group) }}{% endfor %}{% endif %}
+    <span class="pr-badge-cell"><span class="pr-badge" style="background: {{ match.badge_color }}" title="{{ match.no }}試合目 {{ match.result_label }}">{{ match.badge_letter }}</span><span class="pr-badge-no">{{ match.no }}</span></span>
     {% endfor %}
+    {% if lineup %}{% for group in lineup.groups if group.position == matches|length %}{{ sub_marker(group) }}{% endfor %}{% endif %}
   </div>
+  {% if lineup and lineup.groups %}
+  <ul class="pr-sub-list">
+    {% for group in lineup.groups %}
+    <li><span class="pr-sub-diamond pr-sub-{{ group.marker_side }}" aria-hidden="true"></span><b>{{ group.from_label }}</b>{% for item in group.marker_items %}<span class="pr-sub-item"><span class="pr-sub-side pr-sub-{{ item.side }}">{{ item.side_label }}</span> {{ item.text }}</span>{% endfor %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   {% endif %}
 </section>
 
