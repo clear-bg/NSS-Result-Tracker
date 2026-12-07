@@ -817,13 +817,183 @@ h1 {
     font-size: 15px;
 }
 
-.rs-row {
-    grid-template-columns: minmax(0, 1fr) 84px 96px;
+/* Issue #542: プレイヤー名で探してエントリーを追加する入力欄 */
+.rs-sides {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
 }
 
-.rs-check {
+.rs-picker-box {
     display: flex;
-    justify-content: center;
+    flex-direction: column;
+    gap: 16px;
+    padding: 16px;
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+}
+
+.rs-picker {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    align-items: start;
+    gap: 12px;
+}
+
+.rs-picker-label {
+    padding-top: 6px;
+    font-size: 13px;
+    color: #444;
+}
+
+.rs-picker-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.rs-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.rs-chips-empty {
+    font-size: 13px;
+    color: #75797f;
+}
+
+.rs-chips-empty[hidden],
+.rs-results[hidden] {
+    display: none;
+}
+
+.rs-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 4px 3px 10px;
+    font-size: 13px;
+    color: #174ea6;
+    background: #e8f0fe;
+    border-radius: 12px;
+}
+
+.rs-chip-label {
+    font-weight: bold;
+}
+
+.rs-chip-members {
+    color: #3c5a99;
+}
+
+.rs-chip .rs-mine {
+    margin-left: 0;
+}
+
+.rs-chip-remove {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: none;
+    color: #174ea6;
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.rs-chip-remove:hover {
+    background: #d2e3fc;
+}
+
+.rs-search {
+    width: 440px;
+    max-width: 100%;
+}
+
+.rs-search-input {
+    box-sizing: border-box;
+    width: 100%;
+    font-size: 14px;
+    padding: 6px 8px;
+    border: 1px solid #c4c7cc;
+    border-radius: 4px;
+}
+
+.rs-results {
+    margin-top: 4px;
+    max-height: 240px;
+    overflow-y: auto;
+    border: 1px solid #c4c7cc;
+    border-radius: 4px;
+    background: #fff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+.rs-result {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border: none;
+    border-bottom: 1px solid #eef0f2;
+    background: #fff;
+    font: inherit;
+    font-size: 14px;
+    color: #222;
+    text-align: left;
+    cursor: pointer;
+}
+
+.rs-result:last-child {
+    border-bottom: none;
+}
+
+.rs-result:hover:not(:disabled) {
+    background: #f1f5fe;
+}
+
+.rs-result:disabled {
+    color: #9aa0a6;
+    cursor: not-allowed;
+}
+
+.rs-result-name {
+    flex: none;
+    min-width: 64px;
+    font-weight: bold;
+}
+
+.rs-result-members {
+    font-size: 13px;
+}
+
+.rs-result-sep {
+    color: #9aa0a6;
+}
+
+.rs-result-hit {
+    background: #fff1b8;
+    color: inherit;
+    font-weight: bold;
+}
+
+.rs-result-note {
+    margin-left: auto;
+    flex: none;
+    font-size: 12px;
+}
+
+.rs-results-none {
+    margin: 0;
+    padding: 8px 10px;
+    font-size: 13px;
+    color: #75797f;
 }
 
 .rs-mine {

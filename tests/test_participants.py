@@ -455,6 +455,65 @@ def test_room_page_shows_participants_and_saves_sides(client):
     assert "sides_error" in response.url.params
 
 
+def test_side_entry_rows_carry_members_aliases_and_summary():
+    # Issue #542: プレイヤー名(エイリアスも)で探すため、エントリーごとにメンバーとエイリアスを持たせる
+    from nss_tracker.web.room_setup_pages import side_entry_rows
+
+    conn = connect(":memory:")
+    tournament_id, entries = _tournament(conn)
+    taro_id = conn.execute("SELECT id FROM players WHERE name = 'たろう'").fetchone()[0]
+    player_db.add_alias(conn, taro_id, "タロ")
+    unnamed = tournament_db.create_entry(conn, tournament_id, None, False)
+    _player(conn, "ジロ")
+    tournament_db.add_entry_member(conn, tournament_id, unnamed, "ジロ")
+
+    rows = {row["id"]: row for row in side_entry_rows(conn, tournament_id)}
+
+    mine = rows[entries["ひよこ組"]]
+    assert mine["members"] == [{"name": "たろう", "aliases": ["タロ"]}, {"name": "はなこ", "aliases": []}]
+    assert mine["member_text"] == "たろう・はなこ"
+    assert mine["summary"] == "ひよこ組（たろう・はなこ）"
+    assert (mine["mine"], mine["opponent"], mine["is_mine"]) == (True, False, True)
+    # 名前が無いエントリーはメンバーの名前が表示名になるため、重ねて出さない
+    assert rows[unnamed]["label"] == "ジロ"
+    assert rows[unnamed]["member_text"] == ""
+    assert rows[unnamed]["summary"] == "ジロ"
+
+
+def test_room_page_renders_chosen_sides_as_chips(client):
+    # Issue #542: 選んでいるエントリーだけを送信用のhidden inputつきで出し、要約にはメンバーを添える
+    test_client, db_path = client
+    conn = connect(str(db_path))
+    tournament_id, entries = _tournament(conn)
+    session_id = conn.execute("SELECT MAX(id) FROM sessions").fetchone()[0]
+    private_room.set_tournament_selection(TournamentSelection(tournament_id, "practice"))
+    room_id = _room(conn, session_id, [], tournament=private_room.get_tournament_selection())
+    participant_db.replace_room_side_entries(conn, room_id, [entries["ひよこ組"]], [entries["こいぬ組"]])
+    conn.close()
+
+    page = test_client.get(f"/private-rooms/{room_id}").text
+
+    assert f'name="mine_entry" value="{entries["ひよこ組"]}"' in page
+    assert f'name="opponent_entry" value="{entries["こいぬ組"]}"' in page
+    assert f'_entry" value="{entries["こねこ組"]}"' not in page
+    assert "こいぬ組（ミケ・ポチ）" in page
+    assert 'type="checkbox" name="mine_entry"' not in page
+
+
+def test_setup_page_starts_with_my_entry_on_my_side(client):
+    test_client, db_path = client
+    conn = connect(str(db_path))
+    tournament_id, entries = _tournament(conn)
+    conn.close()
+    private_room.set_tournament_selection(TournamentSelection(tournament_id, "main"))
+
+    page = test_client.get("/private-rooms/new").text
+
+    assert f'name="mine_entry" value="{entries["ひよこ組"]}"' in page
+    assert 'name="opponent_entry"' not in page
+    assert "プレイヤー名で探す" in page
+
+
 def test_shifting_match_ids_moves_participants_too():
     # 記録漏れ試合の手動追加(Issue #489)で後ろの試合IDをずらすとき、出場者も一緒に動く
     from nss_tracker.database import db as db_module
