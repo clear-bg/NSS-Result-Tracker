@@ -337,8 +337,8 @@ def test_room_page_marks_where_substitutions_happen_in_the_badges(client):
         data={"sub_side_0": "mine", "sub_out_0": str(ids["さくら"]), "sub_in_0": str(ids["けんた"])},
     )
     section = _results_section(test_client.get(f"/private-rooms/{room_id}").text)
-    # 次の試合からの交代は、最後の試合の後ろに自チームの色の印を付ける
-    assert section.index('class="pr-badge-no">2</span>') < section.index("pr-sub-marker pr-sub-mine")
+    # 次の試合からの交代は、最後の試合の後ろに自チームの色(VS画面のチームカラーが無いので青)の印を付ける
+    assert section.index('class="pr-badge-no">2</span>') < section.index("pr-sub-marker pr-team-blue")
     assert "次の試合から" in section and "さくら → けんた" in section
 
     # 2試合目からに直すと、1試合目と2試合目の間に印が移る
@@ -362,6 +362,63 @@ def test_room_page_marks_where_substitutions_happen_in_the_badges(client):
     marker = section.index("pr-sub-marker")
     assert section.index('class="pr-badge-no">1</span>') < marker < section.index('class="pr-badge-no">2</span>')
     # 両チームが同時に交代した印はどちらの色にもせず、一覧ではチームごとに色を分ける
-    assert "pr-sub-marker pr-sub-both" in section
-    assert 'pr-sub-side pr-sub-mine">自チーム</span> さくら → けんた' in section
-    assert f'pr-sub-side pr-sub-opponent">相手</span> {OPPONENT[0]} → {OPPONENT[4]}' in section
+    assert "pr-sub-marker pr-team-both" in section
+    assert 'pr-sub-side pr-team-blue">自チーム</span> さくら → けんた' in section
+    assert f'pr-sub-side pr-team-red">相手</span> {OPPONENT[0]} → {OPPONENT[4]}' in section
+
+
+def _set_mine_team_color(db_path, match_ids, color):
+    conn = connect(str(db_path))
+    with conn:
+        conn.executemany("UPDATE matches SET mine_team_color = ? WHERE id = ?", [(color, i) for i in match_ids])
+    conn.close()
+
+
+def test_team_colors_follow_the_vs_screen_and_can_be_switched_by_hand(client):
+    test_client, db_path, room_id, (first, second), ids = client
+    page = test_client.get(f"/private-rooms/{room_id}").text
+    # VS画面のチームカラーが無ければ自チームを青にする
+    assert "lu-side pr-team-blue" in page and "VS画面のチームカラーが分からないため" in page
+    assert page.index("lu-side pr-team-blue") < page.index("lu-side pr-team-red")
+
+    # 相手が部屋を立てた(自チームがピンク系)なら、自チームを赤にする
+    _set_mine_team_color(db_path, (first, second), "#f059cb")
+    page = test_client.get(f"/private-rooms/{room_id}").text
+    assert page.index("lu-side pr-team-red") < page.index("lu-side pr-team-blue")
+    assert "VS画面のチームカラーから自動で決めました" in page
+    assert 'value="red" class="lu-team-color-button pr-team-red" aria-pressed="true"' in page
+    assert "自動に戻す" not in page
+
+    # 手で青を選ぶと自動より優先し、「自動に戻す」で戻る
+    response = test_client.post(f"/private-rooms/{room_id}/team-color", data={"mine_color": "blue"}, follow_redirects=False)
+    assert response.status_code == 303
+    page = test_client.get(f"/private-rooms/{room_id}").text
+    assert page.index("lu-side pr-team-blue") < page.index("lu-side pr-team-red")
+    assert "手で選んだもの" in page and "自動に戻す" in page
+    test_client.post(f"/private-rooms/{room_id}/team-color", data={"mine_color": "auto"})
+    page = test_client.get(f"/private-rooms/{room_id}").text
+    assert page.index("lu-side pr-team-red") < page.index("lu-side pr-team-blue")
+
+    # 試合の一覧の出場者のチーム名にも同じ色を付ける
+    assert 'pr-participants-label pr-team-red"><span class="pr-team-dot"></span>自チーム' in page
+
+
+def test_team_color_majority_and_validation(client):
+    test_client, db_path, room_id, (first, second), _ = client
+    # 同数なら後の試合の色。分類できない色(芝生の緑)は数えない
+    _set_mine_team_color(db_path, (first,), "#20d0f6")
+    _set_mine_team_color(db_path, (second,), "#3a8a2e")
+    page = test_client.get(f"/private-rooms/{room_id}").text
+    assert page.index("lu-side pr-team-blue") < page.index("lu-side pr-team-red")
+    response = test_client.post(f"/private-rooms/{room_id}/team-color", data={"mine_color": "green"}, follow_redirects=False)
+    assert "error=" in response.headers["location"]
+    assert test_client.post("/private-rooms/9999/team-color", data={"mine_color": "blue"}).status_code == 404
+
+
+def test_split_room_keeps_the_chosen_team_color(client):
+    test_client, db_path, room_id, (_, second), _ = client
+    test_client.post(f"/private-rooms/{room_id}/team-color", data={"mine_color": "red"})
+    conn = connect(str(db_path))
+    new_room_id = split_private_room(conn, room_id, second)
+    assert conn.execute("SELECT mine_color FROM private_rooms WHERE id = ?", (new_room_id,)).fetchone()[0] == "red"
+    conn.close()
