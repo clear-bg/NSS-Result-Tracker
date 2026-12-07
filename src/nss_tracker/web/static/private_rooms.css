@@ -560,6 +560,11 @@ h1 {
     gap: 14px;
 }
 
+/* Issue #540: 上のdisplay指定がhidden属性より優先され、部屋のページの編集欄が最初から開いていた */
+.rm-form[hidden] {
+    display: none;
+}
+
 .rm-room-fields {
     display: flex;
     flex-wrap: wrap;
