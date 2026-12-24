@@ -53,6 +53,12 @@ def _reset_private_room_state(monkeypatch):
     monkeypatch.setattr("nss_tracker.private_room._active_room_id", None)
 
 
+@pytest.fixture(autouse=True)
+def _reset_live_match(monkeypatch):
+    """Issue #522: 進行中の試合の内容もモジュールレベルの状態のため、全テストでリセットする。"""
+    monkeypatch.setattr("nss_tracker.live_match._current", None)
+
+
 def list_screenshot_fixtures(fixtures_dir: Path) -> list[Path]:
     return sorted(p for p in fixtures_dir.glob("*.png") if _FIXTURE_NAME_PATTERN.match(p.name))
 

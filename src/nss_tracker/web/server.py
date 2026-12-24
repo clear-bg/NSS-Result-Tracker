@@ -192,6 +192,7 @@ from starlette.concurrency import run_in_threadpool
 
 from nss_tracker.database import tournaments as tournament_db
 from nss_tracker.tournaments import core as tournament_core
+from nss_tracker.tournaments import registry as tournament_registry
 from nss_tracker.database import participants as participant_db
 from nss_tracker.database import room_members as room_member_db
 from nss_tracker.participants import match_key as participant_match_key
@@ -1475,16 +1476,20 @@ def _overlay_widget_links(app: FastAPI) -> list[dict]:
     表示ラベルが_OVERLAY_WIDGET_LABELSに無い場合はRuntimeErrorで即座に失敗させ、
     ラベルの追記漏れに気づけるようにする(Issue #257)。
     """
+    labels = dict(_OVERLAY_WIDGET_LABELS)
+    # Issue #522: 大会固有のウィジェットの表示名は、その大会のコードが持つ
+    for module in tournament_registry.MODULES:
+        labels.update(module.OVERLAY_LABELS)
     links = []
     for route in app.routes:
         path = getattr(route, "path", None)
         if path is None or not path.startswith("/overlay/"):
             continue
-        if path not in _OVERLAY_WIDGET_LABELS:
+        if path not in labels:
             raise RuntimeError(
                 f"overlayルート{path}の表示ラベルが_OVERLAY_WIDGET_LABELSに登録されていません"
             )
-        links.append({"path": path, "label": _OVERLAY_WIDGET_LABELS[path]})
+        links.append({"path": path, "label": labels[path]})
     return links
 
 
@@ -1513,7 +1518,10 @@ def _admin_page_link_groups(app: FastAPI) -> list[dict]:
     """
     registered = {getattr(route, "path", None) for route in app.routes}
     groups = []
-    for title, links in _ADMIN_PAGE_LINK_GROUPS:
+    # Issue #522: 大会固有のページは、その大会のコードが持つ
+    tournament_links = tuple(link for module in tournament_registry.MODULES for link in module.ADMIN_LINKS)
+    all_groups = _ADMIN_PAGE_LINK_GROUPS + ((("大会のルール", tournament_links),) if tournament_links else ())
+    for title, links in all_groups:
         for path, _ in links:
             if path not in registered:
                 raise RuntimeError(f"/adminのリンク先{path}が登録されたルートにありません")
@@ -3738,6 +3746,17 @@ def create_app(db_path: Path) -> FastAPI:
     tournament_pages.register_routes(
         app, db_path, _TEMPLATES, _static_asset_version, _connect, _private_room_summary, _private_room_counts_text
     )
+
+    # Issue #522: 大会固有のページ・ウィジェット
+    tournament_context = tournament_registry.WebContext(
+        db_path=db_path,
+        connect=_connect,
+        static_asset_version=_static_asset_version,
+        overlay_debug_bg_style=_overlay_debug_bg_style,
+        room_team_colors=_room_team_colors,
+    )
+    for module in tournament_registry.MODULES:
+        module.register_routes(app, tournament_context)
 
     app.state.overlay_links = _overlay_widget_links(app)
     app.state.page_link_groups = _admin_page_link_groups(app)

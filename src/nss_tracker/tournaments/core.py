@@ -37,7 +37,7 @@ class TournamentInputError(ValueError):
 # 英小文字で始まる英小文字・数字・アンダースコアに限る
 _CODE_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 # このパッケージに置くモジュールの名前と重ならないようにする
-_RESERVED_CODES = frozenset({"core"})
+_RESERVED_CODES = frozenset({"core", "registry"})
 
 NAME_MAX_LENGTH = 100
 MEMO_MAX_LENGTH = 5000

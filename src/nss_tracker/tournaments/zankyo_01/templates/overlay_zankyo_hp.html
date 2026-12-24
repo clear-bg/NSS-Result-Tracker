@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>残響 HP</title>
+<link rel="preconnect" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/overlay.css">
+<link rel="stylesheet" href="{{ overlay_css }}">
+</head>
+<body{{ debug_bg_style | safe }}>
+<div class="zo-widget" id="zo-widget" hidden>
+  {% for side in ["mine", "opponent"] %}
+  <div class="zo-side zo-{{ side }}" id="zo-{{ side }}">
+    <div class="zo-line"><span class="zo-name"></span><span class="zo-hp"><span class="zo-value"></span><span class="zo-pop" aria-hidden="true"></span></span></div>
+    <div class="zo-bar"><span class="zo-lag"></span><span class="zo-fill"></span></div>
+    <div class="zo-tags"></div>
+  </div>
+  {% endfor %}
+  <div class="zo-center" id="zo-center"></div>
+</div>
+<script src="{{ overlay_js }}" data-url="{{ api_url }}" data-interval-ms="{{ interval_ms }}"></script>
+</body>
+</html>

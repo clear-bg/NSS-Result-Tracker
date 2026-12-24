@@ -308,6 +308,7 @@ def test_run_notifies_match_transition_only_on_true_to_false(monkeypatch, tmp_pa
             self.in_match = False
             self.match_end_seen = False
             self.session_match_no = 0
+            self.live_version = 0
             self.current_match_has_rank = False
             self._sequence = iter(in_match_sequence)
 
@@ -393,6 +394,7 @@ def test_run_resets_vs_rank_snapshot_only_on_true_to_false(monkeypatch, tmp_path
             self.in_match = False
             self.match_end_seen = False
             self.session_match_no = 0
+            self.live_version = 0
             self.current_match_has_rank = False
             self._sequence = iter(in_match_sequence)
 
@@ -480,6 +482,7 @@ def test_run_skips_process_frame_while_detection_paused(monkeypatch, tmp_path):
             self.in_match = False
             self.match_end_seen = False
             self.session_match_no = 0
+            self.live_version = 0
             self.current_match_has_rank = False
 
         def process_frame(self, frame, blackout=None):
@@ -570,6 +573,7 @@ def test_run_drains_blackout_watcher_while_detection_paused(monkeypatch, tmp_pat
             self.in_match = False
             self.match_end_seen = False
             self.session_match_no = 0
+            self.live_version = 0
             self.current_match_has_rank = False
 
         def process_frame(self, frame, blackout=None):
@@ -662,6 +666,7 @@ def test_run_writes_clip_even_when_match_id_arrives_after_max_duration(monkeypat
             self.in_match = True
             self.match_end_seen = False
             self.session_match_no = 0
+            self.live_version = 0
             self.current_match_has_rank = False
             self._n = 0
 
@@ -755,6 +760,7 @@ class _ScriptedMachine:
         self.in_match = True
         self.match_end_seen = False
         self.session_match_no = 1
+        self.live_version = 0
         self.current_match_has_rank = True
 
     def process_frame(self, frame, blackout=None):
@@ -1086,6 +1092,7 @@ def test_run_switches_room_type_to_random_after_saving_interrupted_private_match
             self.in_match = False
             self.match_end_seen = False
             self.session_match_no = 2
+            self.live_version = 0
             self.current_match_has_rank = False
             self._frames = 0
 

@@ -88,6 +88,7 @@ from nss_tracker.config import (
     is_allowed_player,
 )
 from nss_tracker import manual_match, private_room, rank_estimate
+from nss_tracker.database import goal_sides as goal_side_db
 from nss_tracker.database import lineups as lineup_db
 from nss_tracker.database import participants as participant_db
 from nss_tracker.database import players as player_db
@@ -97,6 +98,7 @@ from nss_tracker.database import vs_screenshots as vs_screenshot_db
 from nss_tracker.detection.vs_rank import SlotRank
 from nss_tracker.state.match_state import MatchResult
 from nss_tracker.timeutil import JST, now_jst
+from nss_tracker.tournaments import registry as tournament_registry
 
 logger = logging.getLogger("nss_tracker.database")
 
@@ -796,6 +798,11 @@ def connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     participant_db.ensure_schema(conn)
     # Issue #536: 大会の部屋の出場メンバーと交代
     lineup_db.ensure_schema(conn)
+    # Issue #522: ゴールがどちらの得点か
+    goal_side_db.ensure_schema(conn)
+    # Issue #522: 大会固有のコードが持つテーブル
+    for module in tournament_registry.MODULES:
+        module.ensure_schema(conn)
     # Issue #525: VS画面のスクリーンショット
     vs_screenshot_db.ensure_schema(conn)
     logger.info("DBに接続しました: %s", Path(db_path).resolve())
@@ -1805,6 +1812,9 @@ def delete_match(conn: sqlite3.Connection, match_id: int) -> None:
     conn.execute("DELETE FROM match_rank_warning_acks WHERE match_id = ?", (match_id,))
     # Issue #529: 試合ごとの出場者
     participant_db.delete_for_match(conn, match_id)
+    # Issue #522: 大会固有のテーブル
+    for table in tournament_db.tables_with_match_id(conn):
+        conn.execute(f"DELETE FROM {table} WHERE match_id = ?", (match_id,))
     conn.execute("DELETE FROM matches WHERE id = ?", (match_id,))
     conn.commit()
     logger.info("matches.id=%d を削除しました", match_id)
@@ -2043,7 +2053,7 @@ def save_goal(
     ゴールも要るため(部屋のページはブラウザで自分が見るだけ、Issue #511と同じ考え方)。
 
     scorer_nameがNoneの場合(OCR失敗等)は.envのGOAL_RECORD_MODEに関わらず
-    保存できずNoneを返す。scorer_nameが存在する場合の挙動はGOAL_RECORD_MODE
+    保存できずNoneを返す(Issue #522: record_all=Trueのときは得点者なしで保存する)。scorer_nameが存在する場合の挙動はGOAL_RECORD_MODE
     (config.get_goal_record_mode()、モジュールdocstring参照)によって変わる:
     "all"は常にそのまま保存、"allowlist"はどちらか一方が許可リストにあれば
     両方そのまま保存(どちらも無ければNoneを返す)、"allowlist_redact"は
@@ -2068,10 +2078,15 @@ def save_goal(
         scorer_name = "オウンゴール"
 
     if not scorer_name:
-        logger.info("ゴールを検知しましたが得点者名を読み取れなかったため記録しません: match_id=%d", match_id)
-        return None
+        if not record_all:
+            logger.info("ゴールを検知しましたが得点者名を読み取れなかったため記録しません: match_id=%d", match_id)
+            return None
+        # Issue #522: 専用部屋では、得点者名を読めなくてもゴール自体は残す(後から手で直せる
+        # ようにするため。大会の体力制のルールではゴールが1件抜けると計算が合わなくなる)
+        logger.info("得点者名を読み取れなかったゴールを、得点者なしで記録します: match_id=%d", match_id)
+        scorer_name = None
 
-    scorer_allowed = is_allowed_player(scorer_name)
+    scorer_allowed = bool(scorer_name) and is_allowed_player(scorer_name)
     assist_allowed = bool(assist_name) and is_allowed_player(assist_name)
 
     if mode != "all" and not scorer_allowed and not assist_allowed:
@@ -2423,7 +2438,9 @@ def _shift_match_ids(conn: sqlite3.Connection, boundary: int) -> None:
     match_rank_warning_acksのUNIQUE制約)がぶつかるため、いったん負の値へ
     退避してから正に戻す2段階で行う。
     """
-    for table, column in _MATCH_ID_COLUMNS:
+    # Issue #522: 大会固有のテーブル(tournament_<大会ID>_...)もmatch_id列を持つものは揃えて動かす
+    tournament_columns = tuple((table, "match_id") for table in tournament_db.tables_with_match_id(conn))
+    for table, column in _MATCH_ID_COLUMNS + tournament_columns:
         conn.execute(f"UPDATE {table} SET {column} = -({column} + 1) WHERE {column} >= ?", (boundary,))
         conn.execute(f"UPDATE {table} SET {column} = -{column} WHERE {column} < 0")
     # 繰り下げで最大IDが採番済みの値を超えた場合に、次に自動採番されるIDとぶつからないよう合わせる

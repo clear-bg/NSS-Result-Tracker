@@ -52,8 +52,10 @@ importしない(循環importを避けるため)。
 
 import logging
 import sqlite3
+from datetime import datetime
 from typing import Optional
 
+from nss_tracker import lineups as lineup_rules
 from nss_tracker import participants as participant_rules
 from nss_tracker.database import lineups as lineup_db
 from nss_tracker.database import room_members as room_member_db
@@ -459,6 +461,13 @@ def goal_candidates(conn: sqlite3.Connection, match_id: int) -> dict[str, list[C
     ).fetchall()
     if not rows:
         return room_candidates
+    return _goal_candidates_from(conn, room_candidates, rows)
+
+
+def _goal_candidates_from(
+    conn: sqlite3.Connection, room_candidates: dict[str, list[Candidate]], rows: list
+) -> dict[str, list[Candidate]]:
+    """誰か決まっている出場者(陣営・読んだ名前・プレイヤー)をゴールの結び付けの候補にする。"""
     known = {candidate.player_id: candidate for side in room_candidates.values() for candidate in side}
     names = _player_names(conn, {row[2] for row in rows if row[2] not in known})
     result: dict[str, list[Candidate]] = {side: [] for side in SIDES}
@@ -467,6 +476,34 @@ def goal_candidates(conn: sqlite3.Connection, match_id: int) -> dict[str, list[C
         extra = (read_name,) if read_name else ()
         result[side].append(Candidate(player_id, tuple(dict.fromkeys(base + extra))))
     return result
+
+
+def preview_match(
+    conn: sqlite3.Connection,
+    room_id: int,
+    mine_names: list[Optional[str]],
+    opponent_names: list[Optional[str]],
+    at: datetime,
+) -> tuple[dict[tuple[str, int], Optional[int]], dict[str, list[Candidate]]]:
+    """まだ保存していない進行中の試合の、出場者の割り当てとゴールの結び付けの候補(Issue #522)。
+
+    保存時のassign_match()・goal_candidates()と同じ決め方で、DBには何も書き込まない。
+    atは試合の時刻(出場メンバーの交代(Issue #536)の判定に使う)。
+    """
+    candidates = candidates_for_room(conn, room_id)
+    lineup = lineup_rules.lineup_at(lineup_db.fetch_events(conn, room_id), at)
+    if lineup is not None:
+        candidates = _narrow_to_lineup(conn, room_id, candidates, lineup)
+    tags = [
+        Tag(side, slot, name)
+        for side, names in (("mine", mine_names), ("opponent", opponent_names))
+        for slot, name in enumerate(names)
+    ]
+    assignments = participant_rules.assign(tags, candidates)
+    read_names = {(tag.side, tag.slot): tag.read_name for tag in tags}
+    rows = [(a.side, read_names[(a.side, a.slot)], a.player_id) for a in assignments if a.player_id is not None]
+    goal_side_candidates = _goal_candidates_from(conn, candidates, rows) if rows else candidates
+    return {(a.side, a.slot): a.player_id for a in assignments}, goal_side_candidates
 
 
 def link_match_goals(conn: sqlite3.Connection, match_id: int) -> int:

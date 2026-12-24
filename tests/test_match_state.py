@@ -3535,3 +3535,50 @@ def test_score_resets_between_matches(monkeypatch):
     scenario.step(3)
     scenario.vs_screen()  # 2試合目はゴール無しで中断
     assert [r.score for r in scenario.results] == [(1, 0), (0, 0)]
+
+
+# --- Issue #522: ゴールがどちらの得点か・進行中の試合の内容 -----------------------------
+
+
+def test_goal_side_and_points_come_from_center_score(monkeypatch):
+    scenario = _RedoScenario(monkeypatch)
+    scenario.vs_screen()
+    scenario.goal((0, 0), (0, 1))
+    scenario.goal((0, 1), (0, 2))
+    scenario.goal((0, 2), (2, 2))  # ゴールデンボール
+    goals = scenario.machine.live_view().goals
+    assert [(goal.scoring_side, goal.points) for goal in goals] == [("opponent", 1), ("opponent", 1), ("mine", 2)]
+    assert len({goal.seq for goal in goals}) == 3
+
+
+def test_goal_side_is_known_before_the_score_window_closes(monkeypatch):
+    scenario = _RedoScenario(monkeypatch, center_score_window_seconds=30)
+    scenario.vs_screen()
+    scenario.step(2, goal=True)
+    scenario.step(2, goal=False, score=_score_reading(0, 0))
+    version = scenario.machine.live_version
+    scenario.step(2, score=_score_reading(1, 0))
+    assert scenario.machine.live_view().goals[0].scoring_side == "mine"
+    assert scenario.machine.live_version > version
+
+
+def test_goal_side_is_unknown_without_a_clear_score_change(monkeypatch):
+    scenario = _RedoScenario(monkeypatch)
+    scenario.vs_screen()
+    scenario.goal((0, 0), (1, 1))
+    assert scenario.machine.live_view().goals[0].scoring_side is None
+
+
+def test_live_view_exists_only_between_vs_screen_and_result(monkeypatch):
+    scenario = _RedoScenario(monkeypatch)
+    assert scenario.machine.live_view() is None
+    scenario.vs_screen()
+    view = scenario.machine.live_view()
+    assert (view.session_match_no, view.goals, view.score) == (1, [], None)
+    scenario.goal((0, 0), (1, 0))
+    assert scenario.machine.live_view().score == (1, 0)
+    version = scenario.machine.live_version
+    scenario.vs_screen()  # やりなおし。次の試合の内容に入れ替わる
+    view = scenario.machine.live_view()
+    assert (view.session_match_no, view.goals, view.score) == (2, [], None)
+    assert scenario.machine.live_version > version

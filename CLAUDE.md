@@ -355,6 +355,23 @@ Nintendo Switch Sports「サッカー」のプレイ映像をキャプチャー�
 - `/health-check`で野良を専用部屋に直したときは、大会の部屋には自動で入れない(普通の専用部屋として扱う。大会の部屋へは部屋のページで直す)
 - スコープ外: 直近試合結果ログ(`/overlay/match-log`)は専用部屋のとき今回の起動の試合だけを出すため、大会本番の途中で再起動すると表示が0件に戻る(大会個別の画面を作るときに相談する)
 
+### 大会固有のコード(`tournaments/<大会ID>/`)と残響のHP(Issue #522)
+
+大会ごとの独自ルール・表示は`src/nss_tracker/tournaments/<大会ID>/`に置き、`tournaments/registry.py`の`MODULES`に足す(パッケージが持つものの一覧は`registry.py`のdocstring)。独自テーブルの名前は`tournament_<大会ID>_`で始め、`match_id`列を持てば試合の削除・試合IDのずらし(#489)で自動的に一緒に扱われる(`database/tournaments.py`の`tables_with_match_id`)。プレイヤー名などの実名はコードに書かずDBに持つ。
+
+最初の大会は「残響」(`zankyo_01`、HP制)。ルールの要約・**主催者に確認する点と仮の解釈**・使い方は[`docs/tournaments/zankyo_01.md`](docs/tournaments/zankyo_01.md)。
+
+- **仮の解釈は`rules.py`の`Rules`の既定値で切り替える**(ユーザーとの相談で、分からない点は仮のルールで実装し確認事項として残すことにした)。`OPEN_QUESTIONS`(ページに表示)とdocsの表は揃える(テストで確かめている)。確定しているのは、レッグバンドで出る人はレッグバンドの最高ランクを使うこと、オウンゴールの回数は試合ごとに戻ること
+- **HPは保存せず、読むたびに部屋の試合から計算し直す**(`store.py`→`rules.calc_bouts`)。得点者・出場者・最高ランク・アイテムを直せば、その後の試合のHPもすべて直る
+- **どちらの得点かは中央スコアの左右の動きから決める**(`state/match_state.py`の`_set_window_gain`→`goals.scoring_side`・`points`)。オウンゴールは誰がしたかを読めないため、専用の検知は足さず、点が入った側の相手がしたとみなす(ユーザーとの相談で決定)。片方だけ増えた場合以外は決めない。優先順位は、手で選んだ側→手で直した得点者のチーム→スコアの動き→得点者のチームで、スコアと得点者が食い違えば画面に出す。fixtures/videosのゴール4件(オウンゴール1件・2点1件を含む)で正しく決まることを確認済み。**Virtual Camera経由の実フレームでは未確認**
+- **試合中の反映**: 試合・ゴールは試合が終わるまでDBに保存されないため、`main.py`が`MatchStateMachine.live_version`の変化を見て、進行中の試合を`live_match.py`(インメモリ)へ渡す(大会の部屋を選んでいるときだけ)。試合中に手で直した内容もここに持ち、保存時にDBのゴールへ反映する(`main._apply_live_corrections`)。保存と入れ替えの間をWeb側に見せないよう、どちらも`live_match.lock`を取る。表示用の処理・大会固有の処理が失敗しても検知・記録は止めない
+- **専用部屋では、得点者名を読めなかったゴールも得点者なしで保存する**(`save_goal(record_all=True)`)。ゴールが1件抜けるとHPが合わなくなり、後から直すこともできないため。野良は従来どおり保存しない
+- **アイテム等は手入力**(`tournament_zankyo_01_matches`)。試合の前に入れた内容は次の試合に付く(`slot='current'`)。試合中に入れた分は、その次の試合に付く(`slot='next'`)。入力している間に試合が始まった・終わった場合も、入れたつもりの試合に付ける(`pages._settings_target`)
+- レッグバンドの人数は出場者から自動で数え、手で上書きもできる。出場者はVS画面で4人とも分かればその人たち、足りなければ記録した出場メンバー(#536)、それも無ければ4人ちょうどのエントリー
+- 対戦の区切りは、決着した次の試合から自動で新しい対戦。途中で切り上げたときは「この試合から新しい対戦」で区切る
+- OBSウィジェット(`/overlay/zankyo_01/hp`)は、HPバーを動かすため`overlay-refresh.js`(body差し替え)を使わず、JSONを0.5秒ごとに読んで値だけを書き換える。`/admin`で残響の部屋を選んでいる間だけ出す。得点者の名前は出さない
+- HPのページは1秒ごとに中身を読み直すが、入力の途中は差し替えない(#307と同じ事故を防ぐため)
+
 ### 起動時の設定確認ゲート(`startup_gate.py`、Issue #379)
 
 「システムを起動できたこと自体に満足してしまい、専用部屋で遊ぶ日でも`room_type`を`random`のまま起動しっぱなしにしてしまう」といった設定忘れを防ぐため、起動直後は`/admin`・`/rank-entry`のWebダッシュボードだけを開き、OBS Virtual Camera・OBS(obs-websocket)・YouTube連携への実際の接続は`/admin`のフォームを送信するまで一切行わない。
@@ -762,13 +779,14 @@ src/
     ├── detection/          # 画像解析ロジック(banner.py: 勝敗バナー判定, rank_ocr.py: ランクOCR, motion.py: ピクセル差分監視, match_end.py: 「試合終了」バナー検知, matchmaking.py: VS画面検知, vs_rank.py: VS画面ランクOCR, team_color.py: チームカラー検知, virtual_camera.py: OBS仮想カメラのプレースホルダー画像検知, center_score.py: ゴール後の中央スコア表示の読み取り, vs_name.py: VS画面の名前タグの読み取り)
     ├── detection_config.py # detection/配下のROI・色閾値をconfig/detection.tomlから読み込むローダー
     ├── state/              # 試合の状態遷移(バナー表示→ランクアニメ→確定→暗転→マッチング)の管理
-    ├── database/           # SQLiteへの読み書き(db.py: 試合・ゴール等, startup_backup.py: 起動時の自動バックアップ(Issue #481), players.py: プレイヤーDB(Issue #517), tournaments.py: 大会・エントリー(Issue #518), room_members.py: 専用部屋のメンバー(Issue #528), participants.py: 試合ごとの出場者(Issue #529)・得点/アシストの結び付け(Issue #530), lineups.py: 大会の部屋の出場メンバーと交代(Issue #536), vs_screenshots.py: VS画面のスクリーンショットと試合の紐付け(Issue #525))
+    ├── database/           # SQLiteへの読み書き(db.py: 試合・ゴール等, startup_backup.py: 起動時の自動バックアップ(Issue #481), players.py: プレイヤーDB(Issue #517), tournaments.py: 大会・エントリー(Issue #518), room_members.py: 専用部屋のメンバー(Issue #528), participants.py: 試合ごとの出場者(Issue #529)・得点/アシストの結び付け(Issue #530), lineups.py: 大会の部屋の出場メンバーと交代(Issue #536), goal_sides.py: ゴールがどちらの得点か・ゴールの手直し(Issue #522), vs_screenshots.py: VS画面のスクリーンショットと試合の紐付け(Issue #525))
     ├── obs_control.py      # obs-websocket経由のOBSシーン自動切り替え(Issue #83)
     ├── manual_match.py     # 記録漏れ試合の手動追加の入力検証・挿入位置の判定(Issue #489、DB/Webに依存しない純粋な処理)
     ├── match_activity.py   # 試合の処理中かどうかの検知ループ→Webへの受け渡し(Issue #489)
     ├── players.py          # プレイヤーDBの入力の検証・名前の照合キー・最高ランクの並び順(Issue #517、DB/Webに依存しない純粋な処理)
-    ├── tournaments/        # 大会(core.py: 入力の検証・出場スタイル・チームの合計(Issue #518、DB/Webに依存しない)。大会ごとのコードもここに置く予定(Issue #522))
+    ├── tournaments/        # 大会(core.py: 入力の検証・出場スタイル・チームの合計(Issue #518、DB/Webに依存しない)。registry.py: 大会固有のコードの入口, zankyo_01/: 残響のHP制(Issue #522))
     ├── participants.py     # VS画面で読んだ名前の出場者への割り当て(Issue #529)・得点/アシストの結び付け(Issue #530)(DB/Webに依存しない純粋な処理)
+    ├── live_match.py       # 進行中の試合の内容の検知ループ→Webへの受け渡し(Issue #522)
     ├── lineups.py          # 大会の部屋の出場メンバーと交代の当てはめ・検証(Issue #536、DB/Webに依存しない純粋な処理)
     ├── vs_screenshots.py   # 専用部屋・大会のVS画面のスクリーンショットの保存(Issue #525)
     ├── private_room.py     # 専用部屋の区切り(新しい部屋の要求・ランクを賭けた試合での野良への自動切り替え、Issue #506。設定画面で作った部屋、Issue #528)

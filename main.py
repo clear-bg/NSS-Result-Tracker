@@ -33,6 +33,7 @@ import sys
 import time
 import webbrowser
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
@@ -59,11 +60,13 @@ from nss_tracker.config import (
     get_obs_websocket_port,
     get_rank_delta_distribution_scope,
     get_rank_graph_match_limit,
+    get_room_type,
     get_web_host,
     get_web_port,
     get_youtube_chat_dive_time_enabled,
 )
 from nss_tracker.database import db
+from nss_tracker.database import goal_sides as goal_side_db
 from nss_tracker.database import participants as participant_db
 from nss_tracker.database.startup_backup import backup_on_startup
 from nss_tracker.database import vs_screenshots as vs_screenshot_db
@@ -74,7 +77,8 @@ from nss_tracker.detection.rank_ocr import (
     _get_reader,
 )
 from nss_tracker.detection.vs_rank import _get_reader as _get_vs_rank_reader
-from nss_tracker import detection_pause, match_activity, match_transition, private_room, shutdown_request, startup_gate
+from nss_tracker import detection_pause, live_match, match_activity, match_transition, private_room, shutdown_request, startup_gate
+from nss_tracker import participants as participant_rules
 from nss_tracker import vs_screenshots
 from nss_tracker.obs_control import ObsSceneController
 from nss_tracker.rank_entry_clips import (
@@ -94,6 +98,7 @@ from nss_tracker.state.match_state import (
     _run_vs_screen_ocr,
 )
 from nss_tracker.timeutil import JST, now_jst
+from nss_tracker.tournaments import registry as tournament_registry
 from nss_tracker.virtual_camera_status import VirtualCameraMonitor
 from nss_tracker.web.runner import start_web_server_thread
 from nss_tracker.web.server import create_app
@@ -298,6 +303,7 @@ def _record_match_result(conn: sqlite3.Connection, session_id: Optional[int], re
     # (部屋の得点ランキング・プレイヤーへの結び付けに使うため)
     room_row = conn.execute("SELECT room_type FROM matches WHERE id = ?", (match_id,)).fetchone()
     is_private = room_row is not None and room_row["room_type"] == "private"
+    goal_ids: dict[int, int] = {}
     for goal in result.goals:
         goal_id = db.save_goal(
             conn,
@@ -309,12 +315,16 @@ def _record_match_result(conn: sqlite3.Connection, session_id: Optional[int], re
             record_all=is_private,
         )
         if goal_id is not None:
+            goal_ids[goal.seq] = goal_id
+            # Issue #522: どちらの得点か(中央スコアの左右の動きから決めたもの)
+            goal_side_db.set_detected_side(conn, goal_id, goal.scoring_side, goal.points)
             logger.info(
-                "%d試合目 ゴールを記録しました: match_id=%d scorer=%s assist=%s",
+                "%d試合目 ゴールを記録しました: match_id=%d scorer=%s assist=%s 得点した側=%s",
                 result.session_match_no,
                 match_id,
                 goal.scorer_name,
                 goal.assist_name,
+                goal.scoring_side or "不明",
             )
 
     if result.vs_mine_ranks or result.vs_opponent_ranks:
@@ -345,6 +355,13 @@ def _record_match_result(conn: sqlite3.Connection, session_id: Optional[int], re
         _record_participants(conn, match_id, result)
     if is_private:
         _link_goals(conn, match_id, result)
+        _apply_live_corrections(conn, match_id, result.session_match_no, goal_ids)
+    for module in tournament_registry.MODULES:
+        # Issue #522: 大会固有のコードの不具合で、試合の記録自体を止めない
+        try:
+            module.on_match_saved(conn, match_id)
+        except Exception:
+            logger.exception("大会固有の処理(%s)に失敗しました: match_id=%d", module.CODE, match_id)
     if result.vs_frame is not None:
         _store_vs_screenshot(conn, match_id, result)
 
@@ -430,6 +447,71 @@ def _link_goals(conn: sqlite3.Connection, match_id: int, result: MatchResult) ->
         )
 
 
+def _apply_live_corrections(
+    conn: sqlite3.Connection, match_id: int, match_no: Optional[int], goal_ids: dict[int, int]
+) -> None:
+    """Issue #522: 試合中に画面で直したゴール(live_match)を、保存したゴールへ反映する。
+
+    goal_idsは検知したゴールの通し番号→保存したgoals.id。
+    """
+    live = live_match.get()
+    if live is None or live.match_no != match_no:
+        return
+    for goal in live.goals:
+        try:
+            if goal.is_added:
+                if goal.choice is not None:
+                    goal_side_db.add_goal(conn, match_id, goal.choice, goal.detected_at)
+            elif goal.seq not in goal_ids:
+                continue
+            elif goal.deleted:
+                goal_side_db.delete_goal(conn, goal_ids[goal.seq])
+            elif goal.choice is not None:
+                goal_side_db.update_goal(conn, goal_ids[goal.seq], goal.choice)
+        except ValueError as exc:
+            logger.warning("試合中に直したゴールを反映できませんでした: match_id=%d %s", match_id, exc)
+
+
+def _publish_live_match(conn: sqlite3.Connection, machine: MatchStateMachine) -> None:
+    """Issue #522: 進行中の試合の内容を、大会のページ・OBSウィジェット用にlive_matchへ渡す。
+
+    大会の部屋を選んでいるときだけ(部屋がまだ無い場合は、どの部屋のものか決められないため
+    渡さない)。出場者・得点者は、保存時と同じ決め方でこの時点の仮の割り当てをする。
+    """
+    view = machine.live_view()
+    selection = private_room.get_tournament_selection()
+    if view is None or get_room_type() != "private" or selection is None or selection.room_id is None:
+        live_match.clear()
+        return
+    started_at = view.vs_detected_at or now_jst()
+    participants, candidates = participant_db.preview_match(
+        conn, selection.room_id, view.mine_names, view.opponent_names, started_at
+    )
+    live_match.publish(
+        live_match.LiveMatch(
+            match_no=view.session_match_no,
+            room_id=selection.room_id,
+            started_at=started_at,
+            participants=participants,
+            goals=[
+                live_match.LiveGoal(
+                    seq=goal.seq,
+                    detected_at=goal.detected_at,
+                    scorer_name=goal.scorer_name,
+                    is_own_goal=goal.is_own_goal,
+                    scorer_player_id=(
+                        None if goal.is_own_goal else participant_rules.link_scorer(goal.scorer_name, candidates)
+                    ),
+                    scoring_side=goal.scoring_side,
+                    points=goal.points,
+                )
+                for goal in view.goals
+            ],
+            score=view.score,
+        )
+    )
+
+
 def _record_vs_screen_event(conn: sqlite3.Connection, session_id: Optional[int], event: VsScreenEvent) -> None:
     """VS画面確定を検知した瞬間に、対戦相手ランク比較ウィジェット用のスナップショットを即書き込む(Issue #145)。
 
@@ -494,6 +576,7 @@ def run(
 ) -> None:
     prev_state = machine.current_state
     prev_in_match = machine.in_match
+    prev_live_version = machine.live_version
     frame_read_timeout_seconds = get_frame_read_timeout_seconds()
     # Issue #71: Ctrl+C受信時にセッションサマリを出すための内訳カウンタ
     session_results = {"win": 0, "lose": 0, "draw": 0}
@@ -688,24 +771,37 @@ def run(
                     db.save_vs_rank_snapshot(conn, session_id, [], [], None, None, now_jst())
                 prev_in_match = machine.in_match
 
-            if result is not None:
-                match_id = _record_match_result(conn, session_id, result)
-                session_results[result.result] += 1
-                # Issue #430: 録画中のクリップがこの試合のものである場合だけ紐付ける
-                if clip_recorder.is_recording and clip_match_no == result.session_match_no:
-                    pending_clip_match_id = match_id
+            # Issue #522: 試合の保存と、進行中の試合の内容の入れ替えの間をWeb側に見せない
+            # (同じ試合が二重に出るため。live_match.pyのモジュールdocstring参照)
+            live_changed = machine.live_version != prev_live_version
+            with live_match.lock if result is not None or live_changed else nullcontext():
+                if result is not None:
+                    match_id = _record_match_result(conn, session_id, result)
+                    session_results[result.result] += 1
+                    # Issue #430: 録画中のクリップがこの試合のものである場合だけ紐付ける
+                    if clip_recorder.is_recording and clip_match_no == result.session_match_no:
+                        pending_clip_match_id = match_id
 
-            # Issue #506: ランクを賭けた試合(VS画面で自分のランクバッジを読めた試合)は
-            # 野良でしか成立しないため、確実に一度専用部屋を出ている。次の専用部屋の試合を
-            # 新しい部屋にし、設定が専用部屋のままなら野良へ切り替える(private_room.py参照)。
-            # 「やりなおす」で中断した前の試合は次のVS画面と同じフレームで保存されるため、
-            # 設定を切り替えるのはその保存(上のresult)より後にする
-            if (
-                vs_screen_event is not None
-                and vs_screen_event.mine_ranks
-                and vs_screen_event.mine_ranks[0].tier is not None
-            ):
-                private_room.notify_ranked_match(now_jst())
+                # Issue #506: ランクを賭けた試合(VS画面で自分のランクバッジを読めた試合)は
+                # 野良でしか成立しないため、確実に一度専用部屋を出ている。次の専用部屋の試合を
+                # 新しい部屋にし、設定が専用部屋のままなら野良へ切り替える(private_room.py参照)。
+                # 「やりなおす」で中断した前の試合は次のVS画面と同じフレームで保存されるため、
+                # 設定を切り替えるのはその保存(上のresult)より後にする
+                if (
+                    vs_screen_event is not None
+                    and vs_screen_event.mine_ranks
+                    and vs_screen_event.mine_ranks[0].tier is not None
+                ):
+                    private_room.notify_ranked_match(now_jst())
+
+                if live_changed:
+                    prev_live_version = machine.live_version
+                    try:
+                        _publish_live_match(conn, machine)
+                    except Exception:
+                        # 試合中の表示のための付加機能なので、検知・記録は続ける
+                        logger.exception("進行中の試合の内容を表示用に渡せませんでした")
+                        live_match.clear()
 
             if clip_recorder.is_recording:
                 # Issue #307: 暗転を検知した時点、または上限時間(MAX_DURATION_SECONDS)に
@@ -736,6 +832,7 @@ def run(
             for recorder in clip_recorders:
                 recorder.discard()
             logger.info("終了時に録画中だったランク入力用クリップを破棄しました")
+        live_match.clear()
         reader.stop()
 
 

@@ -33,6 +33,7 @@ from fastapi.templating import Jinja2Templates
 from nss_tracker.database import db
 from nss_tracker.database import tournaments as tournament_db
 from nss_tracker.timeutil import JST, now_jst
+from nss_tracker.tournaments import registry as tournament_registry
 from nss_tracker.tournaments import core
 from nss_tracker.tournaments.core import TournamentInputError
 
@@ -440,5 +441,11 @@ def room_link_label(conn: sqlite3.Connection, row: sqlite3.Row) -> Optional[dict
     parts = [tournament.name, core.ROOM_KINDS.get(row["tournament_kind"], "")]
     if row["stage_name"]:
         parts.append(row["stage_name"])
-    return {"id": tournament.id, "name": tournament.name, "label": " ・ ".join(part for part in parts if part)}
+    return {
+        "id": tournament.id,
+        "name": tournament.name,
+        "label": " ・ ".join(part for part in parts if part),
+        # Issue #522: 大会固有のページ(無い大会はNone)
+        "special_page": tournament_registry.room_page(tournament.code, row["id"]),
+    }
 
