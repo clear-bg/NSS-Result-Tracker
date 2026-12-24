@@ -17,6 +17,7 @@ from nss_tracker import match_activity, match_transition, private_room, shutdown
 from nss_tracker.config import get_room_type
 from nss_tracker.database import db
 from nss_tracker.detection.vs_rank import SlotRank
+from nss_tracker.tournaments import registry as tournament_registry
 from nss_tracker.web import server as server_module
 from nss_tracker.state.match_state import MatchResult
 from nss_tracker.timeutil import JST, now_jst
@@ -3006,7 +3007,9 @@ def test_admin_link_groups_are_ordered_and_widgets_collapsed(tmp_path: Path):
     assert order == sorted(order)
     # 既定で閉じる(open属性を付けない)。開閉状態はlocalStorageで記憶する
     assert '<details class="admin-link-group" id="admin-widget-links" open' not in text
-    assert f"配信ウィジェット({len(_OVERLAY_WIDGET_LABELS)})" in text
+    # Issue #522: 大会固有のウィジェットの分も数える
+    widget_count = len(_OVERLAY_WIDGET_LABELS) + sum(len(m.OVERLAY_LABELS) for m in tournament_registry.MODULES)
+    assert f"配信ウィジェット({widget_count})" in text
     assert "nss-admin-widget-links-open" in text
 
 
