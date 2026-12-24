@@ -314,3 +314,41 @@ def test_player_in_a_session_cannot_be_deleted(conn):
         player_db.delete_player(conn, player_ids[0])
     arena_db.delete_session(conn, session_id)
     player_db.delete_player(conn, player_ids[0])
+
+
+# --- Issue #556: プレイヤーごとの戦績・相性 ---
+
+
+def test_player_details_counts_team_rounds_and_ranks():
+    # 全ラウンド青が勝つ: スロット0は14勝で1位、スロット1は青の6ラウンドだけ勝つ
+    lineup = core.SessionLineup(list(range(10, 18)), [core.BLUE] * core.TOTAL_ROUNDS)
+    host = core.player_details(10, [lineup]).stats
+    assert (host.sessions, host.firsts, host.average_rank) == (1, 1, 1.0)
+    assert (host.blue_rounds, host.blue_wins, host.orange_rounds) == (14, 14, 0)
+    other = core.player_details(11, [lineup]).stats
+    assert (other.blue_rounds, other.blue_wins, other.orange_rounds, other.orange_wins) == (6, 6, 8, 0)
+    assert (other.firsts, other.average_rank, other.rounds, other.round_wins) == (0, 2.0, 14, 6)
+
+
+def test_player_details_affinity_is_from_own_point_of_view():
+    lineup = core.SessionLineup(list(range(10, 18)), [core.BLUE] * core.TOTAL_ROUNDS)
+    details = core.player_details(11, [lineup, lineup])
+    # 部屋主とは味方で6ラウンド×2(すべて勝ち)、相手で8ラウンド×2(すべて負け)
+    assert (details.partners[10].rounds, details.partners[10].wins) == (12, 12)
+    assert (details.rivals[10].rounds, details.rivals[10].wins) == (16, 0)
+    assert all(item.rounds == 12 for item in details.partners.values())
+    assert all(item.rounds == 16 for item in details.rivals.values())
+    assert details.best_partners()[0].player_id == 10
+    # 相手のときに一度も勝てていない部屋主が先頭。出すのは3人まで
+    worst = details.worst_rivals()
+    assert worst[0].player_id == 10 and len(worst) == core.AFFINITY_TOP_COUNT
+
+
+def test_player_details_ignores_sessions_without_the_player_and_short_affinities():
+    lineup = core.SessionLineup(list(range(10, 18)), [core.BLUE] * 4 + [0] * 10)
+    details = core.player_details(99, [lineup])
+    assert details.stats.sessions == 0 and details.stats.average_rank is None
+    # 4ラウンドだけのセッション: 一緒に遊んだラウンドが5未満の相手は相性に出さない
+    details = core.player_details(10, [lineup])
+    assert max(item.rounds for item in details.partners.values()) < core.AFFINITY_MIN_ROUNDS
+    assert details.best_partners() == [] and details.worst_rivals() == []

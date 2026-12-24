@@ -616,3 +616,240 @@ h2 {
 .arena-cancel {
     text-decoration: none;
 }
+
+/* ===== データ(/arena/data、Issue #556) ===== */
+
+.arena-page-wide {
+    max-width: 1080px;
+}
+
+.arena-data {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 16px;
+}
+
+.arena-data-ranking {
+    flex: 0 0 300px;
+}
+
+.arena-data-detail {
+    flex: 1 1 520px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.arena-data-name {
+    font-size: 18px;
+}
+
+.arena-card {
+    box-sizing: border-box;
+    padding: 12px 14px;
+    border: 1px solid #e2e4e8;
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.arena-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.arena-rank-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.arena-rank-table th {
+    padding: 4px 6px;
+    border-bottom: 2px solid #e2e4e8;
+    font-size: 12px;
+    font-weight: normal;
+    color: #666;
+    text-align: left;
+}
+
+.arena-rank-table th.arena-num {
+    text-align: right;
+}
+
+.arena-rank-table td {
+    padding: 5px 6px;
+    border-bottom: 1px solid #eef0f3;
+}
+
+.arena-rank-table a,
+.arena-affinity a {
+    color: #222;
+    text-decoration: none;
+}
+
+.arena-rank-table a:hover,
+.arena-affinity a:hover {
+    color: #1a73e8;
+    text-decoration: underline;
+}
+
+.arena-rank-selected td {
+    background: #f3f8ff;
+    font-weight: bold;
+}
+
+/* レートの色分け。文字の色は変えず、色の点を添える */
+.arena-rate-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 5px;
+    border-radius: 50%;
+    vertical-align: 1px;
+}
+
+.arena-rate-dot-large {
+    width: 11px;
+    height: 11px;
+    vertical-align: 2px;
+}
+
+.arena-rate-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    font-size: 11px;
+    color: #666;
+}
+
+.arena-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 8px;
+}
+
+.arena-tile {
+    padding: 10px 12px;
+    border: 1px solid #e2e4e8;
+    border-radius: 6px;
+    background: #f8f9fb;
+}
+
+.arena-tile-label,
+.arena-tile-sub {
+    font-size: 12px;
+    color: #666;
+}
+
+.arena-tile-value {
+    margin-top: 2px;
+    font-size: 22px;
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
+}
+
+.arena-tile-value small {
+    margin-left: 2px;
+    font-size: 12px;
+    font-weight: normal;
+    color: #666;
+}
+
+.arena-chart {
+    width: 100%;
+    height: auto;
+    display: block;
+}
+
+.arena-chart-grid {
+    stroke: #e6e8ec;
+    stroke-width: 1;
+}
+
+.arena-chart-base {
+    stroke: #9aa0a6;
+    stroke-width: 1;
+    stroke-dasharray: 4 4;
+}
+
+.arena-chart-label {
+    font-size: 10px;
+    fill: #666;
+}
+
+.arena-chart-value {
+    font-size: 12px;
+    font-weight: bold;
+    fill: #222;
+}
+
+.arena-chart-line {
+    fill: none;
+    stroke: #3987e5;
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+.arena-chart-dot {
+    fill: #3987e5;
+    stroke: #fff;
+    stroke-width: 2;
+}
+
+.arena-chart-hit {
+    fill: transparent;
+}
+
+.arena-chart-point:hover .arena-chart-dot {
+    r: 6;
+}
+
+.arena-data-rank {
+    white-space: nowrap;
+    font-weight: bold;
+}
+
+.arena-data-rank-first {
+    color: #b7791f;
+}
+
+.arena-data-pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+}
+
+.arena-affinity {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 0;
+    border-top: 1px solid #eef0f3;
+    font-size: 13px;
+}
+
+.arena-affinity-rate,
+.arena-team-rate {
+    font-size: 18px;
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
+}
+
+.arena-team-stat {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+}
+
+.arena-team-chip {
+    padding: 2px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: bold;
+    color: #333;
+}

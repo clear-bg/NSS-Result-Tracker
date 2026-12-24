@@ -236,3 +236,51 @@ def test_arena_season_edit_rejects_bad_input_and_keeps_it(client, data, message)
     assert message in response.text
     assert f'name="start_date" value="{data["start_date"]}"' in response.text
     assert _seasons(db_path)["Season2"] == before
+
+
+# --- Issue #556: データページ ---
+
+
+def test_arena_data_page_without_sessions(client):
+    test_client, _ = client
+    assert 'href="/arena/data"' in test_client.get("/arena").text
+    page = test_client.get("/arena/data")
+    assert page.status_code == 200
+    assert "この期間のセッションはまだありません。" in page.text
+
+
+def test_arena_data_page_ranking_and_player_detail(client):
+    test_client, _ = client
+    test_client.post("/arena", data=_form())  # 全ラウンド青の勝ち: 架空0が14勝、他は6勝
+    test_client.post("/arena", data=_form(held_at="2026-12-25T21:00"))
+    page = test_client.get("/arena/data").text
+    assert "この期間のセッション: 2件" in page
+    assert page.index("架空0</a>") < page.index("架空1</a>")  # レートの高い順
+    assert "プレイヤーを選ぶと、戦績が表示されます。" in page
+
+    detail = test_client.get("/arena/data?player=1").text
+    assert '<h2 class="arena-data-name">架空0 <span class="arena-heading-sub">1位</span></h2>' in detail
+    assert '<div class="arena-tile-value">2<small>回</small></div>' in detail
+    assert '<div class="arena-tile-sub">28 / 28</div>' in detail
+    assert 'class="arena-chart"' in detail and detail.count('class="arena-chart-dot"') == 2
+    assert detail.count('href="/arena/sessions/') == 2
+    assert "味方 12ラウンド・12勝" in detail
+    # 架空1から見ると、相手のときに一度も勝てていない架空0が先頭に出る
+    rival = test_client.get("/arena/data?player=2").text
+    assert "対戦 16ラウンド・0勝" in rival
+    assert '<span class="arena-team-rate">100.0%</span>' in rival and '<span class="arena-team-rate">0.0%</span>' in rival
+
+
+def test_arena_data_page_season_filter_and_unknown_values(client):
+    test_client, db_path = client
+    test_client.post("/arena", data=_form())
+    conn = connect(db_path)
+    arena_db.start_new_season(conn)
+    conn.close()
+    # 既定は進行中のシーズン(セッションなし)。全期間・前のシーズンを選べば出る
+    assert "この期間のセッションはまだありません。" in test_client.get("/arena/data").text
+    assert "この期間のセッション: 1件" in test_client.get("/arena/data?season=all").text
+    assert "この期間のセッション: 1件" in test_client.get("/arena/data?season=1").text
+    # 無いシーズン・その期間に出ていないプレイヤーは無視する
+    assert test_client.get("/arena/data?season=99&player=1").status_code == 200
+    assert "プレイヤーを選ぶと" in test_client.get("/arena/data?season=all&player=999").text
