@@ -130,6 +130,9 @@ VS_SCREEN_LOCKOUT_SECONDS = 30.0
 # state/match_state.pyのモジュールdocstring参照)
 BANNER_CONFIRM_SECONDS = 2.0
 BANNER_CONFIRM_SECONDS_AFTER_MATCH_END = 1.0
+# Issue #550: ゴール検知からこの秒数は、「試合終了」を確認できていない限り
+# 結果バナーを確定しない(失点直後のゴール内の映像を「負け」と誤検知するのを防ぐ)
+BANNER_HOLD_AFTER_GOAL_SECONDS = 10.0
 BANNER_ABSENCE_CONFIRM_SECONDS = 1.0
 GOAL_CONFIRM_SECONDS = 1.0
 VS_SCREEN_CONFIRM_SECONDS = 1.0

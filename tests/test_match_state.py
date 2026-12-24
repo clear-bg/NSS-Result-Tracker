@@ -19,7 +19,10 @@ from nss_tracker.detection.rank_ocr import (
 )
 from nss_tracker.detection.vs_rank import SlotRank
 from nss_tracker.state.match_state import (
+    DEFAULT_BANNER_HOLD_AFTER_GOAL_SECONDS,
+    GoalOcrResult,
     MatchStateMachine,
+    RankBeforeOcrResult,
     _run_rank_before_ocr,
     _run_vs_screen_ocr,
 )
@@ -3582,3 +3585,131 @@ def test_live_view_exists_only_between_vs_screen_and_result(monkeypatch):
     view = scenario.machine.live_view()
     assert (view.session_match_no, view.goals, view.score) == (2, [], None)
     assert scenario.machine.live_version > version
+
+
+def _make_goal_hold_machine(monkeypatch, *, goal_frames, banner_from, banner="lose", match_end_from=None, ranked=True):
+    """Issue #550のテスト用。1フレーム=1秒で、指定した区間だけゴール帯・結果バナーを出す。
+
+    goal_confirm_seconds=1のため、1秒目に出始めたゴール帯は2秒目で確定する。
+    """
+    clock = {"n": 0}
+
+    monkeypatch.setattr(match_state_module, "is_goal_event", lambda frame: clock["n"] in goal_frames)
+    monkeypatch.setattr(
+        match_state_module, "classify_banner", lambda frame: banner if clock["n"] >= banner_from else None
+    )
+    monkeypatch.setattr(
+        match_state_module,
+        "is_match_end_screen",
+        lambda frame: match_end_from is not None and clock["n"] >= match_end_from,
+    )
+    monkeypatch.setattr(match_state_module, "confirm_match_end_text", lambda frame: True)
+    monkeypatch.setattr(match_state_module, "_run_goal_ocr", lambda frame: GoalOcrResult(False, None, None, False))
+    monkeypatch.setattr(match_state_module, "is_vs_screen", lambda frame: False)
+    monkeypatch.setattr(match_state_module, "is_full_blackout", lambda frame: False)
+    monkeypatch.setattr(match_state_module, "read_precise_rank", lambda frame, gauge_roi, rank_number_roi: None)
+
+    machine = MatchStateMachine(
+        now_fn=lambda: float(clock["n"]),
+        banner_confirm_seconds=2,
+        banner_confirm_seconds_after_match_end=1,
+        goal_confirm_seconds=1,
+        banner_hold_after_goal_seconds=10,
+        rank_stability_monitor=StabilityMonitor(roi=(0, 0, 5, 5), stable_frames_required=1000),
+    )
+    machine._vs_confirmed_this_match = True
+    machine._pending_vs_mine_ranks = [SlotRank("∞", 10)] if ranked else [SlotRank(None, None)]
+
+    def run_until_confirmed(limit):
+        """結果バナーが確定した秒を返す(limitまでに確定しなければNone)。"""
+        frame = np.zeros((10, 10, 3), dtype=np.uint8)
+        while clock["n"] < limit:
+            result = machine.process_frame(frame)
+            if result is not None or machine.current_state != "watching":
+                return clock["n"]
+            clock["n"] += 1
+        return None
+
+    return machine, run_until_confirmed
+
+
+@pytest.mark.parametrize("ranked", [True, False])
+def test_banner_right_after_goal_is_not_confirmed(monkeypatch, caplog, ranked):
+    """Issue #550: ゴール直後の保留中は、結果バナーらしい色が2秒を超えて続いても確定しない。
+    ランクを賭けない試合(専用部屋を含む、バナー確定でそのまま記録される)でも同じ。
+    見送りのログは1回だけ出す。
+    """
+    _, run = _make_goal_hold_machine(monkeypatch, goal_frames=range(1, 4), banner_from=4, ranked=ranked)
+
+    with caplog.at_level(logging.INFO, logger="nss_tracker.state"):
+        assert run(limit=12) is None
+
+    assert sum("確定を見送りました" in r.message for r in caplog.records) == 1
+
+
+def test_banner_is_confirmed_when_hold_after_goal_expires(monkeypatch):
+    """Issue #550: 「試合終了」を見逃しても、バナーが出続けていれば保留が明けた時点で
+    確定する(保留中もデバウンスは数え続けるため、明けてから2秒待ち直さない)。
+    """
+    _, run = _make_goal_hold_machine(monkeypatch, goal_frames=range(1, 4), banner_from=8)
+
+    # ゴールの確定は2秒目なので、保留が明けるのは12秒目
+    assert run(limit=30) == 12
+
+
+def test_match_end_during_hold_after_goal_enables_confirm(monkeypatch):
+    """Issue #550: 「試合終了」の検知は保留中も続き、確認できれば保留に関わらず
+    短いデバウンスで確定する(ゴールで決着した試合)。
+    """
+    _, run = _make_goal_hold_machine(monkeypatch, goal_frames=range(1, 4), banner_from=6, match_end_from=5)
+
+    assert run(limit=30) == 7
+
+
+def test_banner_without_goal_is_confirmed_as_before(monkeypatch):
+    """Issue #550: ゴールを検知していなければ、従来どおり2秒のデバウンスだけで確定する。"""
+    _, run = _make_goal_hold_machine(monkeypatch, goal_frames=(), banner_from=4)
+
+    assert run(limit=30) == 6
+
+
+def test_hold_after_goal_is_cleared_when_match_is_finalized(monkeypatch):
+    """Issue #550: 保留は次の試合へ持ち越さない。"""
+    machine, run = _make_goal_hold_machine(
+        monkeypatch, goal_frames=range(1, 4), banner_from=6, match_end_from=5, ranked=False
+    )
+
+    assert run(limit=30) is not None
+    assert machine.current_state == "cooldown"
+    assert machine._banner_hold_until is None
+
+
+@pytest.mark.slow
+@requires_video_fixtures
+def test_camera_inside_goal_is_not_detected_as_lose_banner(videos_dir, monkeypatch):
+    """Issue #550: 失点直後にカメラが自陣ゴールの中へ入った実際の映像で、試合の途中に
+    結果が確定しないこと。保留を0秒にすると誤検知が再現することもあわせて確かめる
+    (映像が不具合の条件を満たしていることの確認)。
+    """
+    path = videos_dir / "44_goal_inside_false_positive_lose.mp4"
+    if not path.is_file():
+        pytest.skip(f"{path.name}が無い")
+    # 得点者名・ランクのOCRはこのテストの対象外
+    monkeypatch.setattr(match_state_module, "_run_goal_ocr", lambda frame: GoalOcrResult(False, None, None, False))
+    monkeypatch.setattr(match_state_module, "_run_rank_before_ocr", lambda frame: RankBeforeOcrResult(None, None))
+    cap = cv2.VideoCapture(str(path))
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    cap.release()
+
+    def confirmed(hold_seconds):
+        machine = MatchStateMachine(now_fn=FakeClock(step=1.0 / fps), banner_hold_after_goal_seconds=hold_seconds)
+        machine._vs_confirmed_this_match = True
+        machine._pending_vs_mine_ranks = [SlotRank("∞", 47)]
+        for frame in _read_frames(path):
+            machine.process_frame(frame)
+            if machine.current_state != "watching":
+                return True
+        return False
+
+    assert confirmed(0.0), "保留なしで誤検知が再現しない(映像が条件を満たしていない)"
+    assert not confirmed(DEFAULT_BANNER_HOLD_AFTER_GOAL_SECONDS)

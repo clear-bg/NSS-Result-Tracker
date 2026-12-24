@@ -653,6 +653,24 @@ Issue #522(ゴールがどちらの得点か・進行中の試合の内容):
   増えた場合以外(誤読・見逃し)は決めない。得点者名のOCRとはどちらが先に終わってもよい
 - 進行中の試合の内容は`live_view()`で読める。変わるたびに`live_version`が増えるため、
   main.pyは番号が変わったときだけ`nss_tracker.live_match`へ渡す
+
+Issue #550(ゴール直後は結果バナーの確定を保留する):
+2026-12-12の配信で、失点直後にカメラが自陣ゴールの中へ入り、灰色の壁と青い支柱が
+BANNER_ROISに重なって"lose"が2.07秒続いた(配信アーカイブの実測)。2秒のデバウンスを
+超えたため、残り2:01の時点で試合が「負け」で確定し、以降のゴールとランク変動、本物の
+結果バナーが記録されなかった。色の値は負けバナーの範囲の内側にあり、範囲を狭めると
+本物(Issue #431)を落とすため、色ではなくタイミングで防ぐ。
+- 「ゴール!」帯の色判定が確定してからbanner_hold_after_goal_seconds(既定10秒)は、
+  「試合終了」を確認できていない限り結果バナーを確定しない。「試合終了」の検知
+  (_check_for_match_end)は保留中も毎フレーム続け、確認できれば従来どおり
+  banner_confirm_seconds_after_match_endで確定する
+- 10秒の根拠(過去ログの実測、起点はいずれも帯の色判定の確定): 今回の誤検知は3.4秒、
+  ゴール内のカメラとリプレイが終わるのは約6秒。ゴールで決着した116試合の「試合終了」は
+  5.9〜7.5秒、結果バナーの確定は最短9.2秒で、「試合終了」を見逃した場合(デバウンスが
+  1秒長い)の確定は最短でも約10.2秒になるため、10秒なら本物の確定を遅らせない
+- 「試合終了」の確認を常に必須にはしない(588試合中9試合が未確認のまま確定しており、
+  記録されなくなるため)
+- ゴール自体を検知できなかった場合は保留が始まらず、従来と同じ動作になる
 """
 
 import concurrent.futures
@@ -728,6 +746,11 @@ DEFAULT_BANNER_CONFIRM_SECONDS = get_detection_value("match_state", "BANNER_CONF
 DEFAULT_BANNER_CONFIRM_SECONDS_AFTER_MATCH_END = get_detection_value(
     "match_state", "BANNER_CONFIRM_SECONDS_AFTER_MATCH_END", 1.0
 )
+# Issue #550: ゴール検知(「ゴール!」帯の色判定の確定)からこの秒数は、「試合終了」を
+# 確認できていない限り結果バナーを確定しない。失点直後にカメラが自陣ゴールの中へ入ると
+# 灰色の壁がBANNER_ROISに重なり、負けバナーの色の範囲に2秒以上入り続けることがあるため
+# (秒数の根拠はモジュールdocstring参照)
+DEFAULT_BANNER_HOLD_AFTER_GOAL_SECONDS = get_detection_value("match_state", "BANNER_HOLD_AFTER_GOAL_SECONDS", 10.0)
 DEFAULT_BANNER_ABSENCE_CONFIRM_SECONDS = get_detection_value("match_state", "BANNER_ABSENCE_CONFIRM_SECONDS", 1.0)
 DEFAULT_GOAL_CONFIRM_SECONDS = get_detection_value("match_state", "GOAL_CONFIRM_SECONDS", 1.0)
 DEFAULT_VS_SCREEN_CONFIRM_SECONDS = get_detection_value("match_state", "VS_SCREEN_CONFIRM_SECONDS", 1.0)
@@ -1184,6 +1207,7 @@ class MatchStateMachine:
         banner_confirm_seconds: float = DEFAULT_BANNER_CONFIRM_SECONDS,
         banner_confirm_seconds_after_match_end: float = DEFAULT_BANNER_CONFIRM_SECONDS_AFTER_MATCH_END,
         banner_absence_confirm_seconds: float = DEFAULT_BANNER_ABSENCE_CONFIRM_SECONDS,
+        banner_hold_after_goal_seconds: float = DEFAULT_BANNER_HOLD_AFTER_GOAL_SECONDS,
         league_change_grace_seconds: float = DEFAULT_LEAGUE_CHANGE_GRACE_SECONDS,
         goal_confirm_seconds: float = DEFAULT_GOAL_CONFIRM_SECONDS,
         rank_recheck_interval_seconds: float = DEFAULT_RANK_RECHECK_INTERVAL_SECONDS,
@@ -1208,6 +1232,7 @@ class MatchStateMachine:
         self._obs_switch_delay_after_blackout_seconds = obs_switch_delay_after_blackout_seconds
         self._obs_switch_timeout_seconds = obs_switch_timeout_seconds
         self._center_score_window_seconds = center_score_window_seconds
+        self._banner_hold_after_goal_seconds = banner_hold_after_goal_seconds
         # Issue #388: 「同じ値が持続しているか」を確認するデバウンスは共通の
         # _Debounceヘルパーに委ねる(モジュールdocstring参照)
         self._banner_debounce = _Debounce(banner_confirm_seconds)
@@ -1245,6 +1270,10 @@ class MatchStateMachine:
         # now - self._grace_started_at >= self._league_change_grace_seconds で判定
         self._grace_started_at: Optional[float] = None
         self._banner_candidate: BannerResult = None
+        # Issue #550: ゴール直後に結果バナーの確定を保留する締切時刻(Noneは保留なし)と、
+        # 見送りのログを出したか(1回の保留につき1行だけ出す)
+        self._banner_hold_until: Optional[float] = None
+        self._banner_hold_logged = False
         self._pending_result: BannerResult = None
         # 帯番号(int)はleague_changed判定に、小数のランク値(float)はMatchResultの
         # 報告値に使う。ゲージの溜まり具合による僅かな変動をリーグ変動と
@@ -1810,6 +1839,13 @@ class MatchStateMachine:
             self._event_score_window_id = None
             return
 
+        if confirmed and not self._goal_recorded_this_event:
+            # Issue #550: 得点者名のOCR確認は待たない(完了まで数秒かかり、実際の
+            # 誤検知はそれより先に確定していた)。色だけの誤検知でも、結果バナーの
+            # 確定が最大でこの秒数遅れるだけで済む
+            self._banner_hold_until = now + self._banner_hold_after_goal_seconds
+            self._banner_hold_logged = False
+
         if confirmed and not self._goal_recorded_this_event and self._score_window_until is None:
             # Issue #493: このあと画面中央に出るスコア表示を読み始める。
             # 色ベースの候補判定の段階で始める(得点者名のOCR確認を待つと表示を
@@ -2165,6 +2201,21 @@ class MatchStateMachine:
         confirmed_after_match_end = self._banner_debounce_after_match_end.observe(result is not None, now)
         confirmed_default = self._banner_debounce.observe(result is not None, now)
         confirmed = confirmed_after_match_end if self._match_end_seen else confirmed_default
+
+        # Issue #550: ゴール直後は「試合終了」を確認できるまで確定しない。デバウンスは
+        # 上で数え続けているため、本物のバナーなら保留が明けた時点ですぐ確定する
+        if confirmed and not self._match_end_seen and self._banner_hold_until is not None:
+            if now < self._banner_hold_until:
+                if not self._banner_hold_logged:
+                    self._banner_hold_logged = True
+                    logger.info(
+                        "%d試合目: ゴールの直後で「試合終了」も未確認のため、"
+                        "結果バナー(%s)の確定を見送りました",
+                        self._session_match_no,
+                        _BANNER_RESULT_LABELS[self._banner_candidate],
+                    )
+                return None
+            self._banner_hold_until = None
 
         if confirmed:
             # Issue #229: 試合の区切りをVS画面確定に一本化する。この試合でVS画面を
@@ -2601,6 +2652,8 @@ class MatchStateMachine:
         self._goal_debounce.reset()
         self._goal_recorded_this_event = False
         self._goal_banner_span_log.flush()
+        self._banner_hold_until = None
+        self._banner_hold_logged = False
         self._reset_center_score()
         self._pending_vs_mine_ranks = []
         self._pending_vs_opponent_ranks = []
