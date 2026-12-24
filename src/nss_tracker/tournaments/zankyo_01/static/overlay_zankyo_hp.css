@@ -1,0 +1,55 @@
+/* 残響のHP表示(OBSのブラウザソース用、Issue #522)。幅は1000px前後を想定 */
+.zo-widget {
+    display: grid;
+    grid-template-columns: 1fr 150px 1fr;
+    grid-template-areas: "mine center opponent";
+    align-items: start;
+    gap: 18px;
+    box-sizing: border-box;
+    width: 1000px;
+    padding: 10px 14px;
+    text-shadow: 0 0 4px rgba(0, 0, 0, 0.9), 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+.zo-widget[hidden] { display: none; }
+.zo-mine { grid-area: mine; }
+.zo-opponent { grid-area: opponent; }
+.zo-side { min-width: 0; }
+.zo-line { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; }
+.zo-opponent .zo-line { flex-direction: row-reverse; }
+.zo-name { font-size: 26px; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.zo-hp { position: relative; font-family: "Roboto", sans-serif; font-weight: 700; font-size: 48px; line-height: 1; font-variant-numeric: tabular-nums; }
+
+/* HPが減った量・増えた量。数字の内側寄りに一瞬だけ出す */
+.zo-pop { position: absolute; top: 6px; font-size: 32px; opacity: 0; white-space: nowrap; }
+.zo-mine .zo-pop { right: 100%; margin-right: 12px; }
+.zo-opponent .zo-pop { left: 100%; margin-left: 12px; }
+.zo-pop.zo-damage { color: #ff8a8a; }
+.zo-pop.zo-heal { color: #7fe87f; }
+.zo-pop.zo-show { animation: zo-pop 2.4s ease-out; }
+@keyframes zo-pop {
+    0% { opacity: 0; transform: translateY(10px); }
+    10%, 75% { opacity: 1; transform: none; }
+    100% { opacity: 0; transform: none; }
+}
+
+.zo-bar { position: relative; height: 22px; margin-top: 6px; background: rgba(0, 0, 0, 0.62); border: 2px solid rgba(255, 255, 255, 0.85); border-radius: 4px; overflow: hidden; }
+.zo-bar span { position: absolute; top: 0; bottom: 0; width: 100%; }
+/* 中央から外へ減る(両チームのバーが向かい合う) */
+.zo-mine .zo-bar span { left: 0; }
+.zo-opponent .zo-bar span { right: 0; }
+.zo-fill { transition: width 0.35s ease-out; }
+.zo-lag { background: #ffd9a0; transition: width 0.8s ease-in 0.6s; }
+.zo-blue .zo-fill { background: #2f8fe0; }
+.zo-red .zo-fill { background: #e04848; }
+
+.zo-tags { display: flex; gap: 8px; margin-top: 7px; min-height: 26px; }
+.zo-opponent .zo-tags { flex-direction: row-reverse; }
+.zo-tag { font-size: 18px; font-weight: bold; line-height: 26px; padding: 0 9px; border-radius: 4px; background: rgba(0, 0, 0, 0.62); }
+.zo-tag-attack { color: #ffc247; }
+.zo-tag-heal { color: #7fe87f; }
+
+.zo-center { grid-area: center; text-align: center; font-size: 22px; font-weight: bold; padding-top: 24px; line-height: 1.35; white-space: pre-line; }
+
+@media (prefers-reduced-motion: reduce) {
+    .zo-fill, .zo-lag { transition: none; }
+}

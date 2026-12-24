@@ -1,0 +1,66 @@
+/* 残響のHP・アイテム入力ページ(Issue #522)。土台はprivate_rooms.css */
+.zk-page { max-width: 900px; }
+#zk-body { display: flex; flex-direction: column; gap: 16px; }
+.zk-page h2 { font-size: 14px; margin: 0 0 8px; }
+.zk-muted { color: #666; font-size: 12px; }
+.zk-num { text-align: right; font-variant-numeric: tabular-nums; }
+
+.zk-hp { border: 1px solid #e3e6ea; border-radius: 6px; padding: 12px 14px; }
+.zk-hp-head { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; font-size: 14px; }
+.zk-status { font-size: 12px; color: #666; border: 1px solid #c9cdd2; border-radius: 4px; padding: 1px 6px; }
+.zk-status-live { color: #0a6b0a; border-color: #0a6b0a; }
+.zk-hp-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.zk-hp-line { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.zk-hp-name { font-size: 14px; font-weight: bold; overflow-wrap: anywhere; }
+.zk-hp-value { font-size: 28px; font-weight: bold; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.zk-bar { height: 10px; background: #e6e8eb; border-radius: 3px; overflow: hidden; margin: 4px 0 6px; }
+.zk-bar span { display: block; height: 100%; }
+.zk-blue .zk-bar span { background: #2a78d6; }
+.zk-red .zk-bar span { background: #d03b3b; }
+.zk-hp-tags { display: flex; gap: 6px; min-height: 20px; flex-wrap: wrap; }
+.zk-tag { font-size: 12px; background: #eef0f2; border-radius: 4px; padding: 1px 6px; color: #333; }
+
+.zk-section { display: flex; flex-direction: column; gap: 10px; }
+.zk-section h2 { margin: 0; }
+.zk-form { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.zk-settings-form { border: 1px solid #e3e6ea; border-radius: 6px; padding: 12px 14px; }
+.zk-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; }
+.zk-side-fields { border: 1px solid #e3e6ea; border-radius: 6px; padding: 8px 12px 10px; margin: 0; display: flex; gap: 14px; flex-wrap: wrap; min-width: 0; }
+.zk-side-fields legend { font-size: 12px; font-weight: bold; padding: 0 4px; }
+.zk-side-fields label, .zk-flags label { font-size: 12px; color: #444; display: flex; flex-direction: column; gap: 3px; }
+.zk-flags { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; }
+.zk-flags .zk-check { flex-direction: row; align-items: center; min-height: 30px; }
+.zk-page select { font-size: 14px; padding: 4px 6px; max-width: 100%; }
+.zk-save { background: #1a73e8; color: #fff; border: 0; border-radius: 4px; padding: 7px 18px; font-size: 14px; cursor: pointer; }
+.zk-secondary { background: #fff; color: #1a73e8; border: 1px solid #1a73e8; border-radius: 4px; padding: 4px 12px; font-size: 13px; cursor: pointer; }
+.zk-link { background: none; border: 0; color: #b3261e; font-size: 12px; cursor: pointer; padding: 4px; }
+.zk-link:hover { text-decoration: underline; }
+.zk-page button:focus-visible, .zk-page select:focus-visible, .zk-page summary:focus-visible { outline: 2px solid #1a73e8; outline-offset: 2px; }
+
+.zk-match { border: 1px solid #e3e6ea; border-radius: 6px; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
+.zk-match-live { border-color: #0a6b0a; }
+.zk-match-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+.zk-table-wrap { overflow-x: auto; }
+.zk-goals { border-collapse: collapse; width: 100%; font-size: 13px; }
+.zk-goals th { text-align: left; font-size: 12px; font-weight: normal; color: #666; white-space: nowrap; }
+.zk-goals th.zk-num { text-align: right; }
+.zk-goals th, .zk-goals td { padding: 5px 10px 5px 0; border-bottom: 1px solid #eef0f2; vertical-align: middle; }
+.zk-goals tr:last-child td { border-bottom: 0; }
+.zk-goal-form { display: inline; }
+.zk-heal { color: #0a6b0a; font-size: 12px; }
+.zk-warning { margin: 0; font-size: 12px; color: #7a4a00; background: #fff4dc; border-radius: 4px; padding: 5px 9px; }
+.zk-warning-text { font-size: 12px; color: #7a4a00; }
+.zk-match-tools { display: flex; flex-direction: column; gap: 8px; }
+.zk-add-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: #444; }
+.zk-match-settings summary, .zk-details summary { font-size: 12px; color: #1a73e8; cursor: pointer; }
+.zk-match-settings[open] summary { margin-bottom: 8px; }
+
+.zk-message { margin: 0; font-size: 13px; color: #b3261e; background: #fdecea; border-radius: 4px; padding: 7px 10px; }
+.zk-message.zk-ok { color: #0a5a0a; background: #e7f5e7; }
+.zk-questions { border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+.zk-questions th, .zk-questions td { text-align: left; padding: 5px 14px 5px 0; border-bottom: 1px solid #eef0f2; vertical-align: top; }
+.zk-questions th { color: #666; font-weight: normal; }
+
+@media (max-width: 640px) {
+    .zk-hp-sides, .zk-fields { grid-template-columns: 1fr; gap: 12px; }
+}

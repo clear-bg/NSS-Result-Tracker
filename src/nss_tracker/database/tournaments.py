@@ -83,6 +83,23 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def tables_with_match_id(conn: sqlite3.Connection) -> list[str]:
+    """大会固有のテーブル(`tournament_<大会ID>_...`、Issue #522)のうち、match_id列を持つもの。
+
+    試合の削除・試合IDのずらし(記録漏れ試合の追加、Issue #489)で一緒に扱うために使う。
+    大会固有のコードをこの層から参照しなくて済むよう、テーブル定義から探す。
+    """
+    names = [
+        row[0]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'tournament\\_%' ESCAPE '\\' ORDER BY name"
+        )
+    ]
+    return [
+        name for name in names if any(column[1] == "match_id" for column in conn.execute(f"PRAGMA table_info({name})"))
+    ]
+
+
 @dataclass(frozen=True)
 class Tournament:
     id: int

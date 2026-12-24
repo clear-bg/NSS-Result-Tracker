@@ -1,0 +1,139 @@
+{# 残響のHPページの、試合の進行で変わる部分。zankyo_room.jsが一定間隔で読み直して差し替える #}
+{% macro settings_fields(settings, available) %}
+<div class="zk-fields">
+  {% for side in sides %}
+  <fieldset class="zk-side-fields">
+    <legend>{{ side_labels[side] }}</legend>
+    <label>アイテム
+      <select name="item_{{ side }}">
+        <option value="">使わない</option>
+        {% for value, label in items.items() %}<option value="{{ value }}"{% if settings["items"][side] == value %} selected{% elif available and value not in available[side] %} disabled{% endif %}>{{ label }}{% if available and value not in available[side] %}(使用不可){% endif %}</option>{% endfor %}
+      </select>
+    </label>
+    <label>レッグバンドの人数
+      <select name="leg_{{ side }}">
+        <option value="">自動{% if settings.auto_legs %}({{ settings.auto_legs[side] }}人){% endif %}</option>
+        {% for n in range(5) %}<option value="{{ n }}"{% if settings.legs[side] == n %} selected{% endif %}>{{ n }}人</option>{% endfor %}
+      </select>
+    </label>
+  </fieldset>
+  {% endfor %}
+</div>
+{% endmacro %}
+{% macro flags(settings) %}
+<div class="zk-flags">
+  <label>出来事
+    <select name="incident">
+      <option value="">なし</option>
+      {% for value, label in incidents.items() %}<option value="{{ value }}"{% if settings.incident == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="zk-check"><input type="checkbox" name="starts_new_bout"{% if settings.starts_new_bout %} checked{% endif %}> この試合から新しい対戦(HP{{ initial_hp }}から)</label>
+  <label class="zk-check"><input type="checkbox" name="not_counted"{% if not settings.counted %} checked{% endif %}> HPの計算に入れない</label>
+</div>
+{% endmacro %}
+{% macro goal_select(name, selected, extra_label) %}
+<select name="{{ name }}" aria-label="誰の得点か">
+  {% if extra_label or not selected %}<option value="{{ selected }}" selected>{{ extra_label or "誰の得点か" }}</option>{% endif %}
+  {% for group in choice_groups %}
+  <optgroup label="{{ group.label }}">
+    {% for option in group.options %}<option value="{{ option.value }}"{% if option.value == selected and not extra_label %} selected{% endif %}>{{ option.label }}</option>{% endfor %}
+  </optgroup>
+  {% endfor %}
+</select>
+{% endmacro %}
+
+<section class="zk-hp" aria-label="今のHP">
+  <p class="zk-hp-head">
+    <b>第{{ state.bout }}対戦</b>
+    <span>{% if state.winner %}{{ state.sides[state.winner].name }}の勝ち({{ state.win_reason }}){% elif state.sudden_death %}{{ state.match }}試合目(サドンデス){% else %}{{ state.match }}試合目 / {{ max_matches }}{% endif %}</span>
+    <span class="zk-status{% if state.live %} zk-status-live{% endif %}">{{ "試合中" if state.live else "試合の合間" }}</span>
+  </p>
+  <div class="zk-hp-sides">
+    {% for side in sides %}{% set s = state.sides[side] %}
+    <div class="zk-hp-side zk-{{ s.color }}">
+      <div class="zk-hp-line"><span class="zk-hp-name">{{ s.name }}</span><span class="zk-hp-value">{{ s.hp }}</span></div>
+      <div class="zk-bar"><span style="width: {{ [s.hp, 100]|min }}%"></span></div>
+      <div class="zk-hp-tags">{% if s.item_label %}<span class="zk-tag">{{ s.item_label }}</span>{% endif %}{% if s.reduced %}<span class="zk-tag">被ダメージ20%減</span>{% endif %}</div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% if unranked %}<p class="zk-warning">最高ランクが未登録の人がいます: {{ unranked|join("、") }}(この人の得点はダメージ0のまま。<a href="/players">プレイヤー</a>で登録すると計算し直します)</p>{% endif %}
+
+<section class="zk-section">
+  <h2>次の試合の入力 <span class="pr-heading-sub">{{ upcoming.number }}試合目{% if upcoming.sudden_death %}(サドンデス){% endif %}</span></h2>
+  <form class="zk-form zk-settings-form" data-action="settings">
+    <input type="hidden" name="slot" value="{{ upcoming.slot }}">
+    <input type="hidden" name="live_no" value="{{ live_no }}">
+    {{ settings_fields(upcoming.settings, upcoming.available) }}
+    {{ flags(upcoming.settings) }}
+    <button type="submit" class="zk-save">保存</button>
+  </form>
+</section>
+
+{% for bout in bouts %}
+<section class="zk-section">
+  <h2>第{{ bout.number }}対戦 {% if bout.winner_label %}<span class="pr-heading-sub">{{ bout.winner_label }}の勝ち({{ bout.win_reason }})</span>{% endif %}</h2>
+  {% for match in bout.matches %}
+  <article class="zk-match{% if match.live %} zk-match-live{% endif %}">
+    <div class="zk-match-head">
+      <b>{% if match.number %}{{ match.number }}試合目{% else %}計算に入れない試合{% endif %}</b>
+      {% if match.live %}<span class="zk-status zk-status-live">試合中</span>{% endif %}
+      {% if match.score %}<span>スコア {{ match.score }}</span>{% endif %}
+      <span class="zk-muted">{{ match.time }}</span>
+      {% for text in match.summary %}<span class="zk-tag">{{ text }}</span>{% endfor %}
+    </div>
+    {% for warning in match.warnings %}<p class="zk-warning">{{ warning }}</p>{% endfor %}
+    <div class="zk-table-wrap">
+    <table class="zk-goals">
+      <thead><tr><th>時刻</th><th>誰の得点か</th><th>ダメージ</th><th class="zk-num">自チーム</th><th class="zk-num">相手</th><th></th></tr></thead>
+      <tbody>
+        <tr class="zk-muted"><td></td><td>開始</td><td></td><td class="zk-num">{{ match.hp_before.mine }}</td><td class="zk-num">{{ match.hp_before.opponent }}</td><td></td></tr>
+        {% for goal in match.goals %}
+        <tr{% if goal.ignored %} class="zk-muted"{% endif %}>
+          <td>{{ goal.time }}</td>
+          <td>
+            <form class="zk-goal-form" data-action="goal" data-autosave>
+              <input type="hidden" name="ref" value="{{ goal.ref }}">
+              {{ goal_select("choice", goal.choice.value, goal.choice.extra_label) }}
+            </form>
+            {% if goal.read_name %}<span class="zk-muted">読み取り: {{ goal.read_name }}</span>{% endif %}
+            {% if goal.golden %}<span class="zk-tag">2点</span>{% endif %}
+            {% if goal.problem %}<span class="zk-warning-text">{{ goal.problem }}</span>{% endif %}
+          </td>
+          <td>{% if goal.ignored %}計算なし{% elif goal.target_label and not match.sudden_death %}{{ goal.target_label }}に <b>{{ goal.damage }}</b>{% if goal.formula %} <span class="zk-muted">{{ goal.formula }}</span>{% endif %}{% if goal.healed %}<br><span class="zk-heal">回復 +{{ goal.healed }}</span>{% endif %}{% endif %}</td>
+          <td class="zk-num">{{ goal.hp.mine }}</td>
+          <td class="zk-num">{{ goal.hp.opponent }}</td>
+          <td><form data-action="goal" data-confirm="このゴールを消します。"><input type="hidden" name="ref" value="{{ goal.ref }}"><input type="hidden" name="delete" value="1"><button type="submit" class="zk-link">消す</button></form></td>
+        </tr>
+        {% endfor %}
+        {% for heal in match.clean_sheet %}
+        <tr><td></td><td>{{ heal.label }}の無失点</td><td><span class="zk-heal">回復 +{{ heal.healed }}</span></td><td class="zk-num">{{ match.hp_after.mine }}</td><td class="zk-num">{{ match.hp_after.opponent }}</td><td></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <div class="zk-match-tools">
+      <form class="zk-add-form" data-action="goal/add">
+        <input type="hidden" name="key" value="{{ match.key }}">
+        <span>検知できなかったゴール</span>
+        {{ goal_select("choice", "", None) }}
+        <button type="submit" class="zk-secondary">足す</button>
+      </form>
+      <details id="zk-settings-{{ match.key }}" class="zk-match-settings">
+        <summary>この試合のアイテムなどを直す</summary>
+        <form class="zk-form" data-action="settings">
+          {% if match.match_id %}<input type="hidden" name="match_id" value="{{ match.match_id }}">{% else %}<input type="hidden" name="slot" value="current"><input type="hidden" name="live_no" value="{{ live_no }}">{% endif %}
+          {{ settings_fields(match.settings, None) }}
+          {{ flags(match.settings) }}
+          <button type="submit" class="zk-save">保存</button>
+        </form>
+      </details>
+    </div>
+  </article>
+  {% endfor %}
+</section>
+{% else %}
+<p class="pr-note">この部屋の試合はまだありません。試合が始まると、ゴールのたびにここへ出ます。</p>
+{% endfor %}
