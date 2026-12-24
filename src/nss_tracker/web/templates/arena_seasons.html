@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>アリーナ シーズン管理</title>
+<link rel="stylesheet" href="/static/arena.css?v={{ arena_css_version }}">
+</head>
+<body>
+{# Issue #555: アリーナのシーズン管理ページ #}
+<div class="arena-page">
+  <a class="arena-back" href="/arena">← アリーナ集計へ戻る</a>
+  <h1>シーズン管理</h1>
+  {% if status_message %}<p class="arena-message">{{ status_message }}</p>{% endif %}
+  {% if error %}<p class="arena-message arena-message-error">{{ error }}</p>{% endif %}
+
+  <div class="arena-season-current">
+    <div>
+      <div class="arena-season-current-label">進行中のシーズン</div>
+      <div class="arena-season-current-name">{{ active_name or "なし" }}</div>
+    </div>
+    <form method="post" action="/arena/seasons/new" data-confirm="今のシーズン{% if active_name %}「{{ active_name }}」{% endif %}を終えて、新しいシーズンを始めますか?">
+      <button type="submit" class="arena-save">新しいシーズンを開始</button>
+    </form>
+  </div>
+  <p class="arena-note">新しいシーズンを始めると、今のシーズンは昨日までで終わり、新しいシーズンが今日から始まります。集計ページの記録先の初期値は進行中のシーズンです。</p>
+
+  <table class="arena-season-table">
+    <thead>
+      <tr><th>シーズン名</th><th>開始日</th><th>終了日</th><th class="arena-season-num">セッション</th><th>状態</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for season in seasons %}
+      <tr{% if season.is_active %} class="arena-season-active"{% endif %}>
+        <td>{{ season.name }}</td>
+        <td class="arena-history-date">{{ season.start_date }}</td>
+        <td class="arena-history-date">{{ season.end_date }}</td>
+        <td class="arena-season-num">{{ season.session_count }}</td>
+        <td>{% if season.is_active %}<span class="arena-season-badge">進行中</span>{% endif %}</td>
+        <td class="arena-history-actions">
+          {% if not season.is_active %}
+          <form method="post" action="/arena/seasons/{{ season.id }}/activate" class="arena-delete-form" data-confirm="「{{ season.name }}」を進行中のシーズンにしますか?(期間は変わりません)">
+            <button type="submit" class="arena-link">進行中にする</button>
+          </form>
+          {% endif %}
+          <a href="/arena/seasons?edit={{ season.id }}">編集</a>
+          {% if season.can_delete %}
+          <form method="post" action="/arena/seasons/{{ season.id }}/delete" class="arena-delete-form" data-confirm="「{{ season.name }}」を削除しますか?(元に戻せません)">
+            <button type="submit" class="arena-link-danger">削除</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% if season.editing %}
+      <tr class="arena-season-edit-row">
+        <td colspan="6">
+          <form method="post" action="/arena/seasons/{{ season.id }}" class="arena-fields">
+            <label class="arena-field">シーズン名
+              <input type="text" name="name" value="{{ season.form.name }}" maxlength="40" required autofocus>
+            </label>
+            <label class="arena-field">開始日
+              <input type="date" name="start_date" value="{{ season.form.start_date }}" required>
+            </label>
+            <label class="arena-field">終了日(未定なら空欄)
+              <input type="date" name="end_date" value="{{ season.form.end_date }}">
+            </label>
+            <button type="submit" class="arena-save">保存</button>
+            <a class="arena-sub arena-cancel" href="/arena/seasons">キャンセル</a>
+          </form>
+        </td>
+      </tr>
+      {% endif %}
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="arena-note">削除できるのは、最新で、進行中でなく、セッションの無いシーズンだけです。</p>
+</div>
+<script>
+// 取り消しにくい操作は確認を挟む
+Array.prototype.forEach.call(document.querySelectorAll("form[data-confirm]"), function (form) {
+  form.addEventListener("submit", function (event) {
+    if (!window.confirm(form.dataset.confirm)) event.preventDefault();
+  });
+});
+</script>
+</body>
+</html>

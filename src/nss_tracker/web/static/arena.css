@@ -517,3 +517,102 @@ h2 {
     color: #b3261e;
     cursor: pointer;
 }
+
+/* ===== アリーナのページどうしのリンク ===== */
+
+.arena-nav {
+    display: flex;
+    gap: 14px;
+    font-size: 13px;
+}
+
+.arena-nav a {
+    color: #1a73e8;
+    text-decoration: none;
+}
+
+.arena-nav a:hover {
+    text-decoration: underline;
+}
+
+/* ===== シーズン管理(/arena/seasons、Issue #555) ===== */
+
+.arena-season-current {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 16px;
+    border: 1px solid #e2e4e8;
+    border-radius: 6px;
+    background: #f8f9fb;
+}
+
+.arena-season-current-label {
+    font-size: 12px;
+    color: #666;
+}
+
+.arena-season-current-name {
+    margin-top: 2px;
+    font-size: 20px;
+    font-weight: bold;
+    color: #1a73e8;
+}
+
+.arena-season-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.arena-season-table th {
+    padding: 6px 8px;
+    border-bottom: 2px solid #e2e4e8;
+    text-align: left;
+    font-size: 12px;
+    font-weight: normal;
+    color: #666;
+}
+
+.arena-season-table td {
+    padding: 8px;
+    border-bottom: 1px solid #e2e4e8;
+    vertical-align: middle;
+}
+
+.arena-season-table .arena-season-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.arena-season-active td {
+    background: #f3f8ff;
+}
+
+.arena-season-badge {
+    padding: 2px 8px;
+    border-radius: 10px;
+    background: #1a73e8;
+    color: #fff;
+    font-size: 11px;
+}
+
+.arena-season-edit-row td {
+    background: #fafafa;
+    padding: 12px;
+}
+
+.arena-link {
+    padding: 0;
+    margin-right: 10px;
+    border: none;
+    background: none;
+    font: inherit;
+    color: #1a73e8;
+    cursor: pointer;
+}
+
+.arena-cancel {
+    text-decoration: none;
+}
