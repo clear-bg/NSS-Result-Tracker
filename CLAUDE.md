@@ -426,6 +426,20 @@ Nintendo Switch Sports「サッカー」のプレイ映像をキャプチャー�
 - 「削除」は削除できるシーズン(最新・進行中でない・セッションが無い)にだけ出す。サーバー側でも弾く
 - 自動更新はしない
 
+#### データページ(`/arena/data`、Issue #556)
+
+元の「アリーナデータ」タブを移したページ。`/arena`の見出しの下のリンクから開く。ページは`web/arena_data_pages.py`、戦績・相性の数え方は`arena/core.py`の`player_details`(DB/Webに依存しない)。
+
+- 左にレートのランキング、右に選んだプレイヤーの戦績。シーズン(既定は進行中、`all`で全期間)とプレイヤーはURLのクエリ(`?season=..&player=..`)で持つ
+- **値はどれも保存しておらず、対象の期間のセッションから読むたびに求める**(#553と同じ。シーズンを選ぶとレートもそのシーズンのセッションだけで初期値から計算する)
+- **ランキング**はその期間に1回でも出た人の全員(元は上位20人)。レートの色分けの境目(1200/1450/1550/1700/1900)は元と同じだが、元は暗い背景で文字の色を変えていたのに対し、白い背景のため文字の色は変えず色の点を添える
+- **戦績のまとめ**: 参加数・1位の回数(同率の1位を含む)と割合・レート・平均順位・ラウンド勝率。元の「勝率」は1位の割合のことだったため「1位」の欄にまとめ、ラウンド勝率(元は計算だけして出していなかった)を足した
+- **レート推移**: 横軸は何回目の参加か、縦軸はレート。初期レート(1500)の点線を必ず範囲に入れる。点に合わせると日付とレートが出る(SVGの`<title>`)
+- **直近のセッション**は10件。各行から詳細ページ(`/arena/sessions/{id}`)へ飛べる
+- **相性**: 味方のときの勝率が高い人・相手のときの(自分の)勝率が低い人を3人ずつ。5ラウンド以上一緒に遊んだ相手だけ(`AFFINITY_MIN_ROUNDS`、元と同じ)。元は名前でまとめていたが、プレイヤーのIDでまとめる
+- **チーム別のラウンド成績**: 青・オレンジそれぞれの勝率と勝ち数/ラウンド数
+- 元にあった「既定で選ぶプレイヤー」(設定ファイルの`DefaultPlayerId`)は移していない。自動更新はしない
+
 ### 起動時の設定確認ゲート(`startup_gate.py`、Issue #379)
 
 「システムを起動できたこと自体に満足してしまい、専用部屋で遊ぶ日でも`room_type`を`random`のまま起動しっぱなしにしてしまう」といった設定忘れを防ぐため、起動直後は`/admin`・`/rank-entry`のWebダッシュボードだけを開き、OBS Virtual Camera・OBS(obs-websocket)・YouTube連携への実際の接続は`/admin`のフォームを送信するまで一切行わない。
@@ -839,7 +853,7 @@ src/
     ├── match_activity.py   # 試合の処理中かどうかの検知ループ→Webへの受け渡し(Issue #489)
     ├── players.py          # プレイヤーDBの入力の検証・名前の照合キー・最高ランクの並び順(Issue #517、DB/Webに依存しない純粋な処理)
     ├── tournaments/        # 大会(core.py: 入力の検証・出場スタイル・チームの合計(Issue #518、DB/Webに依存しない)。registry.py: 大会固有のコードの入口, zankyo_01/: 残響のHP制(Issue #522))
-    ├── arena/              # アリーナ(core.py: チーム分け・勝数と順位・レート計算・シーズンの期間の検証(Issue #553、DB/Webに依存しない))
+    ├── arena/              # アリーナ(core.py: チーム分け・勝数と順位・レート計算・シーズンの期間の検証(Issue #553)・プレイヤーごとの戦績と相性(Issue #556)。DB/Webに依存しない)
     ├── participants.py     # VS画面で読んだ名前の出場者への割り当て(Issue #529)・得点/アシストの結び付け(Issue #530)(DB/Webに依存しない純粋な処理)
     ├── live_match.py       # 進行中の試合の内容の検知ループ→Webへの受け渡し(Issue #522)
     ├── lineups.py          # 大会の部屋の出場メンバーと交代の当てはめ・検証(Issue #536、DB/Webに依存しない純粋な処理)
@@ -849,7 +863,7 @@ src/
     ├── rank_warnings.py    # 手動入力されたランク値の矛盾検出(Issue #407、DB/Webに依存しない純粋な判定)
     ├── virtual_camera_status.py # OBS仮想カメラから実際の映像が届いているかの監視(Issue #470)
     ├── youtube_chat.py     # YouTube Liveチャット連動「次に潜る時間」検知(Issue #265)
-    └── web/                # 配信画面向けダッシュボード(server.py: FastAPIアプリ, player_pages.py: プレイヤー管理ページ, arena_pages.py: アリーナの集計ページ(Issue #554), arena_season_pages.py: アリーナのシーズン管理ページ(Issue #555), tournament_pages.py: 大会一覧・大会ページ, room_setup_pages.py: 専用部屋の設定画面, room_link_pages.py: 出場者・得点/アシストを手で直す入力欄, room_lineup_pages.py: 大会の部屋の出場メンバーと交代, runner.py: 別スレッドでのuvicorn起動, templates/: Jinja2テンプレート, static/: CSS等の静的ファイル)
+    └── web/                # 配信画面向けダッシュボード(server.py: FastAPIアプリ, player_pages.py: プレイヤー管理ページ, arena_pages.py: アリーナの集計ページ(Issue #554), arena_season_pages.py: アリーナのシーズン管理ページ(Issue #555), arena_data_pages.py: アリーナのデータページ(Issue #556), tournament_pages.py: 大会一覧・大会ページ, room_setup_pages.py: 専用部屋の設定画面, room_link_pages.py: 出場者・得点/アシストを手で直す入力欄, room_lineup_pages.py: 大会の部屋の出場メンバーと交代, runner.py: 別スレッドでのuvicorn起動, templates/: Jinja2テンプレート, static/: CSS等の静的ファイル)
 ```
 
 - `detection/`は当面`banner.py` / `rank_ocr.py` / `motion.py` / `league_change.py` / `goal.py` / `match_end.py` / `matchmaking.py` / `vs_rank.py` / `team_color.py` / `virtual_camera.py` / `center_score.py` / `vs_name.py`のフラット構成とする。追加OCRなど将来の機能追加が必要になった段階で、その都度サブディレクトリに整理し直してよい(先回りして細分化しない)
