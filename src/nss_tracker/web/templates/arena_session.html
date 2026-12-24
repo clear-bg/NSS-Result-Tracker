@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>アリーナ {{ session.held_at }}</title>
+<link rel="stylesheet" href="/static/arena.css?v={{ arena_css_version }}">
+</head>
+<body>
+{# Issue #554: 保存済みのセッションの詳細。集計表は入力ページと同じ見た目で出す #}
+{% from "_arena_sheet.html" import arena_sheet %}
+<div class="arena-page">
+  <a class="arena-back" href="/arena?season={{ session.season_id }}">← アリーナ集計へ戻る</a>
+  <h1>{{ session.held_at }} <span class="arena-heading-sub">{{ session.season_name }}</span></h1>
+  <p class="arena-summary">{{ session.summary }}</p>
+  {% if status_message %}<p class="arena-message">{{ status_message }}</p>{% endif %}
+
+  {{ arena_sheet(rows, rounds, false) }}
+
+  <div class="arena-actions">
+    <button type="button" class="arena-sub" id="arena-copy">クリップボードにコピー</button>
+    <button type="button" class="arena-sub" id="arena-download" data-filename="ArenaTable_{{ session.held_at_file }}">画像として保存</button>
+    <span class="arena-status" id="arena-status" role="status"></span>
+  </div>
+
+  <form method="post" action="/arena/sessions/{{ session.id }}/memo" class="arena-memo-form">
+    <label class="arena-field arena-field-memo">メモ
+      <textarea name="memo" rows="4" placeholder="このセッションの特筆事項など">{{ session.memo }}</textarea>
+    </label>
+    <button type="submit" class="arena-sub">メモを保存</button>
+  </form>
+
+  <form method="post" action="/arena/sessions/{{ session.id }}/delete" class="arena-delete-form" data-label="{{ session.held_at }}">
+    <button type="submit" class="arena-danger">このセッションを削除</button>
+  </form>
+</div>
+<script src="/static/arena.js?v={{ arena_js_version }}"></script>
+</body>
+</html>
