@@ -176,9 +176,9 @@
 
   // ===== 表を画像にする =====
   // 画面の表(arena.css)と同じ寸法・色でcanvasに描く。画面の白い枠の内側(表のまわりに
-  // 縦10px・横29pxの余白。表と相似になる比率)を、元のアプリと同じく2倍の解像度で出す
+  // 縦横10pxの余白)を、元のアプリと同じく2倍の解像度で出す
   var FONT = 'Inter, "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif';
-  var PAD_X = 29, PAD_Y = 10, NAME_W = 100, CELL_W = 40, CELL_H = 28, LINE = "#555555";
+  var PAD_X = 10, PAD_Y = 10, NAME_W = 100, CELL_W = 40, CELL_H = 28, LINE = "#555555";
 
   function renderCanvas() {
     var rounds = rows[0].querySelectorAll(".arena-cell").length;

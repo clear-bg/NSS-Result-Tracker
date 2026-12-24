@@ -79,13 +79,13 @@ h2 {
 
 /* 白い枠(1px #808080)の内側が、画像としてコピー・保存する範囲。
    元は横いっぱいの枠に余白30pxだったが、表の少し外側を囲む形に狭めた(ユーザー要望)。
-   余白は表(745×257px)と枠の内側が相似になるようにしている: 縦10px・横29px(どちらも約7.8%)。
+   余白は縦横とも10px(相似の比率(横29px)も試したが、縦と同じ幅にした。ユーザー要望)。
    変えるときはarena.jsのPAD_X/PAD_Yと、下の.arena-roundsのmargin-leftも合わせること */
 .arena-sheet {
     box-sizing: border-box;
     width: fit-content;
     max-width: 100%;
-    padding: 10px 29px;
+    padding: 10px;
     background: #fff;
     border: 1px solid #808080;
     overflow-x: auto;
@@ -280,11 +280,11 @@ h2 {
 
 /* ===== ラウンドごとの勝利チームのボタン(表の列の真下に並べる) ===== */
 
-/* 左の空き = 枠1 + 余白29 + 外枠3 + 名前の列100 */
+/* 左の空き = 枠1 + 余白10 + 外枠3 + 名前の列100 */
 .arena-rounds {
     display: flex;
     align-items: center;
-    margin-left: 133px;
+    margin-left: 114px;
     font-family: Inter, "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
 }
 
