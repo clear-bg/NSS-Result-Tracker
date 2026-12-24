@@ -644,6 +644,15 @@ Issue #493(専用部屋の「やりなおす」で中断した試合の記録):
   読んだスコアは前の試合のものなので新しい試合へは持ち越さない
 - 結果バナーで確定した試合にも、読んだスコアを`MatchResult.score`として載せる。
   スコアから決まる勝敗が結果バナーと違えばWARNINGを出す(記録は結果バナーのまま)
+
+Issue #522(ゴールがどちらの得点か・進行中の試合の内容):
+大会の体力制のルールでは、ゴールのたびにどちらの得点かが要る。オウンゴールは得点者名が
+表示されず誰がしたかを読めないため、中央スコアの左右の動きから決める(左=自チーム)。
+- スコア表示の読み取り(ゴール1回ぶん)に通し番号を付け、ゴール前・ゴール後の両方のスコアを
+  読めた時点で`_set_window_gain()`が`GoalEvent.scoring_side`/`points`に書き込む。片方だけ
+  増えた場合以外(誤読・見逃し)は決めない。得点者名のOCRとはどちらが先に終わってもよい
+- 進行中の試合の内容は`live_view()`で読める。変わるたびに`live_version`が増えるため、
+  main.pyは番号が変わったときだけ`nss_tracker.live_match`へ渡す
 """
 
 import concurrent.futures
@@ -950,6 +959,15 @@ class GoalEvent:
     # Issue #217: オウンゴールかどうか(検知層が見たものをそのまま報告するのみで、
     # GOAL_RECORD_MODEに応じた記録可否の判断はdatabase.db.save_goal側の責務)
     is_own_goal: bool = False
+    # Issue #522: 中央スコアの左右の動きから決めた、点が入った側('mine'/'opponent')と点数。
+    # スコア表示を読み終えるまで・読めなかった場合はNone。オウンゴールは点が入った側の
+    # 相手がしたことになる
+    scoring_side: Optional[str] = None
+    points: Optional[int] = None
+    # この起動の中での通し番号(試合中の表示で手で直した内容を、保存時に結び付けるため)と、
+    # どのゴールのスコア表示に対応するか
+    seq: int = field(default=0, compare=False)
+    score_window_id: Optional[int] = field(default=None, compare=False, repr=False)
 
 
 class GoalOcrResult(NamedTuple):
@@ -1095,6 +1113,22 @@ class VsScreenEvent(NamedTuple):
     # 同じ「n試合目」表記に揃えるために追加。呼び出し元(main.py)はmatch_id
     # (DBの生ID)しか知らないため、セッション内の試合番号を別途持ち回る必要がある
     session_match_no: int = 0
+
+
+class LiveMatchView(NamedTuple):
+    """進行中の試合(VS画面確定〜試合結果の確定)の、これまでに分かっている内容(Issue #522)。
+
+    大会の試合中の表示(HP等)用。DBには試合が終わるまで何も保存されないため、main.pyが
+    `live_version`の変化を見てnss_tracker.live_matchへ渡す。
+    """
+
+    session_match_no: int
+    vs_detected_at: Optional[datetime]
+    # VS画面の名前タグから読んだ名前(読み終わるまで・読まない試合は空リスト)
+    mine_names: list[Optional[str]]
+    opponent_names: list[Optional[str]]
+    goals: list[GoalEvent]
+    score: Optional[tuple[int, int]]
 
 
 @dataclass
@@ -1319,6 +1353,34 @@ class MatchStateMachine:
         self._score_ocr_future: Optional["concurrent.futures.Future"] = None
         self._score_ocr_request: Optional[OcrRequest] = None
         self._match_score: Optional[Score] = None
+        # Issue #522: ゴールごとに「どちらに何点入ったか」を中央スコアの動きから決めるための状態。
+        # スコア表示の読み取り(ゴール1回ぶん)に通し番号を付け、得点者名のOCR結果(後から
+        # 届く)と番号で結び付ける。_event_score_window_idは今出ている「ゴール!」帯の番号
+        self._score_window_id = 0
+        self._event_score_window_id: Optional[int] = None
+        self._goal_ocr_window_id: Optional[int] = None
+        self._window_gains: dict[int, tuple[str, Optional[int]]] = {}
+        self._goal_seq = 0
+        # 進行中の試合の内容(live_view)が変わるたびに増える番号
+        self._live_version = 0
+
+    @property
+    def live_version(self) -> int:
+        """進行中の試合の内容(live_view())が変わるたびに増える番号(Issue #522)。"""
+        return self._live_version
+
+    def live_view(self) -> Optional[LiveMatchView]:
+        """進行中の試合の内容。VS画面を確定してから試合結果を確定するまでの間だけ返す(Issue #522)。"""
+        if not self._vs_confirmed_this_match:
+            return None
+        return LiveMatchView(
+            session_match_no=self._session_match_no,
+            vs_detected_at=self._pending_vs_detected_at,
+            mine_names=list(self._pending_vs_mine_names),
+            opponent_names=list(self._pending_vs_opponent_names),
+            goals=list(self._pending_goals),
+            score=self._match_score,
+        )
 
     @property
     def current_state(self) -> str:
@@ -1633,6 +1695,7 @@ class MatchStateMachine:
             self._pending_obs_switch_started_at = None
             self._pending_obs_switch_min_mean = None
             self._session_match_no += 1
+            self._live_version += 1
             logger.info("%d試合目開始", self._session_match_no)
             # Issue #189: read_vs_screen_ranks()は最大16回のPaddleOCR推論を伴い
             # 9〜16秒かかる。process_frame()から同期的に呼ぶとこの間フレーム処理
@@ -1678,6 +1741,7 @@ class MatchStateMachine:
         self._pending_opponent_team_color = result.opponent_team_color
         self._pending_vs_mine_names = result.mine_names
         self._pending_vs_opponent_names = result.opponent_names
+        self._live_version += 1
         # Issue #145: 試合結果確定(MatchResult)を待たず、main.py側が
         # 次にprocess_frame()を呼んだタイミングですぐDBへ反映できるようにする
         # (pop_vs_screen_event参照)
@@ -1743,6 +1807,7 @@ class MatchStateMachine:
         if not positive:
             self._goal_debounce.reset()
             self._goal_recorded_this_event = False
+            self._event_score_window_id = None
             return
 
         if confirmed and not self._goal_recorded_this_event and self._score_window_until is None:
@@ -1752,6 +1817,8 @@ class MatchStateMachine:
             # 野良でも同じ表示が出るため、部屋の種類によらず読む(最終スコアの記録と、
             # 結果バナーとの食い違いによる読み取り精度の確認に使う)
             self._score_window_until = now + self._center_score_window_seconds
+            self._score_window_id += 1
+            self._event_score_window_id = self._score_window_id
             logger.debug("中央スコア表示の読み取りを始めます(%.1f秒間)", self._center_score_window_seconds)
 
         if confirmed and not self._goal_recorded_this_event and self._goal_ocr_future is None:
@@ -1760,6 +1827,7 @@ class MatchStateMachine:
             # 時間的に重なっていないかを事後に突き合わせられるよう、投入時刻を
             # 出す(完了時刻は_poll_goal_ocr()の「ゴール検知」ログで既に出ている)
             logger.debug("ゴールOCR一式を投入しました(別プロセス、goal-ocr)")
+            self._goal_ocr_window_id = self._event_score_window_id
             self._goal_ocr_future = self._goal_ocr_executor.submit(_run_goal_ocr, frame)
 
     def _check_for_center_score(self, frame: np.ndarray, now: float) -> None:
@@ -1775,6 +1843,11 @@ class MatchStateMachine:
                 self._close_score_window()
             return
         request = self._score_tracker.observe(read_center_score(frame), now)
+        first, new = self._score_tracker.first_adopted, self._score_tracker.adopted
+        if first is not None and first != new:
+            # Issue #522: ゴール前・ゴール後の両方を読めた時点で、読み取り期間の終わりを
+            # 待たずにどちらの得点かを決める(試合中の表示を早く動かすため)
+            self._set_window_gain(first, new)
         if request is not None and self._score_ocr_future is None:
             logger.debug(
                 "中央スコアにテンプレートと一致しない数字があるためOCRで読みます(読めた側: %s-%s)",
@@ -1849,11 +1922,34 @@ class MatchStateMachine:
                 new[0],
                 new[1],
             )
+        self._set_window_gain(previous, new)
         self._match_score = new
+        self._live_version += 1
         logger.info("%d試合目 スコア: %d-%d", self._session_match_no, new[0], new[1])
+
+    def _set_window_gain(self, previous: Score, new: Score) -> None:
+        """今読んでいるスコア表示のゴールが、どちらに何点入ったものかを決める(Issue #522)。
+
+        片方だけが増えていれば、その側の得点とする。両方増えた・減った・変わっていない場合は
+        決めない(誤読またはゴールの見逃し。画面側で手で直す)。点数は1回のゴールで入る
+        1点か2点(ゴールデンボール)のときだけ残す。
+        """
+        gained = (new[0] - previous[0], new[1] - previous[1])
+        if min(gained) < 0 or (gained[0] > 0) == (gained[1] > 0):
+            return
+        points = sum(gained)
+        gain = ("mine" if gained[0] > 0 else "opponent", points if points in (1, 2) else None)
+        if self._window_gains.get(self._score_window_id) == gain:
+            return
+        self._window_gains[self._score_window_id] = gain
+        for goal in self._pending_goals:
+            if goal.score_window_id == self._score_window_id:
+                goal.scoring_side, goal.points = gain
+        self._live_version += 1
 
     def _reset_center_score(self) -> None:
         self._score_window_until = None
+        self._window_gains.clear()
         self._score_tracker.reset()
         self._match_score = None
         # 実行中のOCRがあっても結果は前の試合のものなので取り込まない
@@ -1930,14 +2026,23 @@ class MatchStateMachine:
             status,
         )
 
+        # Issue #522: 中央スコアの読み取りが先に終わっていれば、どちらの得点かも分かっている
+        # (まだなら_set_window_gain()が後から書き込む)
+        scoring_side, points = self._window_gains.get(self._goal_ocr_window_id, (None, None))
+        self._goal_seq += 1
         self._pending_goals.append(
             GoalEvent(
                 scorer_name=scorer_name,
                 assist_name=assist_name,
                 detected_at=now_jst(),
                 is_own_goal=is_own_goal,
+                scoring_side=scoring_side,
+                points=points,
+                seq=self._goal_seq,
+                score_window_id=self._goal_ocr_window_id,
             )
         )
+        self._live_version += 1
 
     def _poll_rank_before_ocr(self, wait: bool = False) -> None:
         """_watch_for_banner()が投げた試合前ランク読み取り(Issue #430)の結果を取り込む。
@@ -2484,6 +2589,7 @@ class MatchStateMachine:
 
     def _reset_match_state(self) -> None:
         """試合単位で持っている状態を次の試合のために片付ける。"""
+        self._live_version += 1
         self._pending_result = None
         self._pending_rank_before = None
         self._pending_rank_before_tier = None
