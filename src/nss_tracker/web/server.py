@@ -197,7 +197,7 @@ from nss_tracker.database import participants as participant_db
 from nss_tracker.database import room_members as room_member_db
 from nss_tracker.participants import match_key as participant_match_key
 from nss_tracker.players import PlayerInputError
-from nss_tracker.web import player_pages, room_lineup_pages, room_link_pages, room_setup_pages, tournament_pages
+from nss_tracker.web import arena_pages, player_pages, room_lineup_pages, room_link_pages, room_setup_pages, tournament_pages
 
 from nss_tracker import (
     detection_pause,
@@ -1504,6 +1504,7 @@ _ADMIN_PAGE_LINK_GROUPS = (
             ("/health-check", "ランク記録の健全性チェック"),
             ("/match-entry", "記録漏れ試合の追加"),
             ("/players", "プレイヤー"),
+            ("/arena", "アリーナ集計"),
         ),
     ),
     ("記録を見る", (("/private-rooms", "専用部屋一覧"), ("/tournaments", "大会"))),
@@ -3742,6 +3743,8 @@ def create_app(db_path: Path) -> FastAPI:
     # アプリ起動時=create_app()呼び出し時点でRuntimeErrorにより気づける)
     # Issue #517: プレイヤー管理ページ(server.pyが大きくなりすぎないよう別モジュールに置く)
     player_pages.register_routes(app, db_path, _TEMPLATES, _static_asset_version, _connect)
+    # Issue #554: アリーナの集計ページ
+    arena_pages.register_routes(app, db_path, _TEMPLATES, _static_asset_version, _connect)
     # Issue #518: 大会一覧・大会ページ(同じ理由で別モジュール)
     tournament_pages.register_routes(
         app, db_path, _TEMPLATES, _static_asset_version, _connect, _private_room_summary, _private_room_counts_text

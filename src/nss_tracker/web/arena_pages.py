@@ -1,0 +1,288 @@
+"""アリーナの集計ページ(/arena、Issue #554)。
+
+NSS-Order-Estimatorの「アリーナ集計」タブを移したもの。OBSには載せない。
+
+- **集計表はExcelに近い元の見た目をそのまま再現する**(ユーザーがこだわって作った見た目のため。
+  セルの大きさ・色・罫線は元のXAMLの値、`static/arena.css`参照)。表のまわり(ボタン・開催日時・
+  履歴)はこのリポジトリの他のページに合わせる(ユーザーとの相談で決定)
+- 表の勝ち印・Win・Rankは、ラウンドごとの勝利チームのボタンを押すたびにブラウザ(`static/arena.js`)
+  で出し直す。サーバーは保存時に同じ計算(`arena.core`)をやり直す
+- プレイヤー名はプレイヤーDB(/players)の名前かエイリアスで入力する。未登録の名前があれば保存しない
+  (元と同じ。プレイヤーの追加は/playersで行う)
+- 保存後は、保存した内容を表に出したままにする(元と同じ。保存してから画像をコピーできるように)。
+  そのまま二重に保存しないよう、内容を変えるまで保存ボタンは押せない
+- 入力の途中の内容はブラウザのlocalStorageに残す(1セッションは1時間ほどかかり、途中で
+  ページを閉じる・読み込み直すと14ラウンド分の入力が消えるため。元はデスクトップアプリで
+  この心配が無かった)
+- 自動更新はしない(入力途中の表が差し替わらないように)
+"""
+
+import logging
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Optional
+
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+from nss_tracker import players as player_rules
+from nss_tracker.arena import core
+from nss_tracker.arena.core import ArenaInputError
+from nss_tracker.database import arena as arena_db
+from nss_tracker.database import players as player_db
+from nss_tracker.timeutil import JST, now_jst
+
+_logger = logging.getLogger("nss_tracker.web")
+
+_ROUNDS = tuple(range(1, core.TOTAL_ROUNDS + 1))
+_SLOTS = tuple(range(core.SLOT_COUNT))
+# 行ごとのチーム(スロット → 1ラウンド目から順のチーム)。表の背景色に使う
+_TEAMS_BY_SLOT = tuple(tuple(core.team_of(round_no, slot) for round_no in _ROUNDS) for slot in _SLOTS)
+_STATUS_MESSAGES = {
+    "saved": "結果を保存しました。",
+    "deleted": "セッションを削除しました。",
+    "memo_saved": "メモを保存しました。",
+}
+_HELD_AT_FORMAT = "%Y-%m-%dT%H:%M"
+
+
+def _summary(session: arena_db.ArenaSession) -> str:
+    """履歴の1行に出す要約(部屋主と上位3人)。"""
+    top = sorted(session.players, key=lambda player: (player.rank, player.slot))[:3]
+    ranks = "、".join(f"{player.rank}位: {player.name}" for player in top)
+    return f"部屋主: {session.host.name} | {ranks}"
+
+
+def _sheet_rows(names: list[str], winners: list[int]) -> list[dict]:
+    """集計表の8行(名前・ラウンドごとのチームと勝ち印・勝数・順位)。"""
+    wins = core.count_wins(winners)
+    ranks = core.rank_by_wins(wins)
+    return [
+        {
+            "slot": slot,
+            "name": names[slot],
+            "placeholder": chr(ord("A") + slot),
+            "cells": [
+                {"team": team, "won": winners[index] == team} for index, team in enumerate(_TEAMS_BY_SLOT[slot])
+            ],
+            "wins": wins[slot],
+            "rank": ranks[slot],
+        }
+        for slot in _SLOTS
+    ]
+
+
+def _parse_winners(values: list[str]) -> list[int]:
+    winners = []
+    for value in values:
+        winners.append(int(value) if value in ("1", "2") else 0)
+    return winners
+
+
+def _resolve_players(conn: sqlite3.Connection, names: list[str]) -> list[int]:
+    """入力した8人の名前をプレイヤーDBのIDにする。空欄・未登録があればArenaInputError。"""
+    if any(not name for name in names):
+        raise ArenaInputError(f"プレイヤーを{core.SLOT_COUNT}人入力してください")
+    player_ids = [player_db.find_player_id_by_display_name(conn, name) for name in names]
+    missing = [name for name, player_id in zip(names, player_ids) if player_id is None]
+    if missing:
+        raise ArenaInputError(f"プレイヤーDBに無い名前があります: {'、'.join(missing)}(/playersで追加してください)")
+    return player_ids
+
+
+def register_routes(
+    app: FastAPI,
+    db_path: Path,
+    templates: Jinja2Templates,
+    static_asset_version: Callable[[str], str],
+    connect: Callable[[Path], sqlite3.Connection],
+) -> None:
+    """/arena以下のルートをappに登録する(include_routerを使わない理由はplayer_pages参照)。"""
+
+    def assets() -> dict:
+        return {
+            "arena_css_version": static_asset_version("arena.css"),
+            "arena_js_version": static_asset_version("arena.js"),
+            "rounds": _ROUNDS,
+        }
+
+    def render(
+        request: Request,
+        *,
+        history_season: Optional[int] = None,
+        status: Optional[str] = None,
+        error: Optional[str] = None,
+        form: Optional[dict] = None,
+        saved_session_id: Optional[int] = None,
+        status_code: int = 200,
+    ):
+        conn = connect(db_path)
+        try:
+            try:
+                active = arena_db.ensure_first_season(conn)
+            except ArenaInputError as exc:
+                active = None
+                error = error or str(exc)
+            seasons = arena_db.fetch_seasons(conn)
+            season_ids = {season.id for season in seasons}
+            if history_season not in season_ids:
+                history_season = active.id if active else (seasons[0].id if seasons else None)
+            history = arena_db.fetch_sessions(conn, history_season) if history_season is not None else []
+            saved = arena_db.fetch_session(conn, saved_session_id) if saved_session_id else None
+            players = player_db.fetch_players(conn)
+        finally:
+            conn.close()
+        # 表に出す内容: 入力の誤りで差し戻すときは入力値、保存直後は保存した内容、それ以外は空
+        # (空のときはブラウザがlocalStorageの入力途中の内容を戻す)
+        from_server = form is not None or saved is not None
+        if form is None and saved is not None:
+            form = {
+                "names": [player.name for player in saved.players],
+                "winners": list(saved.winners),
+                "held_at": saved.held_at.strftime(_HELD_AT_FORMAT),
+                "season_id": saved.season_id,
+                "memo": "",
+            }
+        if form is None:
+            form = {
+                "names": [""] * core.SLOT_COUNT,
+                "winners": [0] * core.TOTAL_ROUNDS,
+                "held_at": now_jst().strftime(_HELD_AT_FORMAT),
+                "season_id": active.id if active else None,
+                "memo": "",
+            }
+        # 名前の照合はサーバーと同じ照合キーで行う(ブラウザ側は未登録の名前を知らせるだけ)
+        known_names = sorted(
+            {player_rules.name_key(player.name) for player in players}
+            | {player_rules.name_key(alias.alias) for player in players for alias in player.aliases}
+        )
+        context = {
+            **assets(),
+            "rows": _sheet_rows(form["names"], form["winners"]),
+            "winners": form["winners"],
+            "form": form,
+            "from_server": from_server,
+            "just_saved": saved is not None and error is None,
+            "seasons": [
+                {
+                    "id": season.id,
+                    "name": season.name,
+                    "is_active": season.is_active,
+                    "start_date": season.start_date.isoformat(),
+                }
+                for season in seasons
+            ],
+            "history_season": history_season,
+            "history": [
+                {
+                    "id": session.id,
+                    "held_at": f"{session.held_at:%Y/%m/%d %H:%M}",
+                    "summary": _summary(session),
+                    "memo": session.memo,
+                }
+                for session in history
+            ],
+            "player_names": sorted((player.name for player in players), key=str.casefold),
+            "known_names": known_names,
+            "status_message": _STATUS_MESSAGES.get(status or ""),
+            "error": error,
+        }
+        return templates.TemplateResponse(request, "arena.html", context, status_code=status_code)
+
+    @app.get("/arena")
+    def arena_page(
+        request: Request, season: Optional[int] = None, status: Optional[str] = None, saved: Optional[int] = None
+    ):
+        """アリーナの集計表と履歴。"""
+        return render(request, history_season=season, status=status, saved_session_id=saved)
+
+    @app.post("/arena")
+    async def arena_save(request: Request):
+        """集計表の内容を1セッションとして保存する。"""
+        data = await request.form()
+        names = [str(data.get(f"name_{slot}", "")).strip() for slot in _SLOTS]
+        winners = _parse_winners([str(data.get(f"winner_{round_no}", "")) for round_no in _ROUNDS])
+        held_at_text = str(data.get("held_at", "")).strip()
+        season_text = str(data.get("season_id", "")).strip()
+        memo = str(data.get("memo", ""))
+        form = {
+            "names": names,
+            "winners": winners,
+            "held_at": held_at_text,
+            "season_id": int(season_text) if season_text.isdigit() else None,
+            "memo": memo,
+        }
+        conn = connect(db_path)
+        try:
+            try:
+                try:
+                    held_at = datetime.strptime(held_at_text, _HELD_AT_FORMAT).replace(tzinfo=JST)
+                except ValueError:
+                    raise ArenaInputError("開催日時を入力してください") from None
+                if form["season_id"] is None:
+                    raise ArenaInputError("記録先のシーズンを選んでください")
+                if any(winner == 0 for winner in winners):
+                    raise ArenaInputError(f"{core.TOTAL_ROUNDS}ラウンドすべての勝利チームを入力してください")
+                player_ids = _resolve_players(conn, names)
+                session_id = arena_db.save_session(conn, form["season_id"], held_at, player_ids, winners, memo)
+            except ArenaInputError as exc:
+                _logger.warning("アリーナのセッションを保存できませんでした: %s", exc)
+                return render(request, error=str(exc), form=form, status_code=400)
+        finally:
+            conn.close()
+        return RedirectResponse(
+            f"/arena?season={form['season_id']}&status=saved&saved={session_id}", status_code=303
+        )
+
+    def session_or_404(conn: sqlite3.Connection, session_id: int) -> arena_db.ArenaSession:
+        session = arena_db.fetch_session(conn, session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="セッションが見つかりません")
+        return session
+
+    @app.get("/arena/sessions/{session_id}")
+    def arena_session_page(request: Request, session_id: int, status: Optional[str] = None):
+        """保存済みのセッションの詳細(集計表・メモ)。"""
+        conn = connect(db_path)
+        try:
+            session = session_or_404(conn, session_id)
+            season = arena_db.fetch_season(conn, session.season_id)
+        finally:
+            conn.close()
+        context = {
+            **assets(),
+            "session": {
+                "id": session.id,
+                "held_at": f"{session.held_at:%Y/%m/%d %H:%M}",
+                "held_at_file": f"{session.held_at:%Y%m%d_%H%M}",
+                "summary": _summary(session),
+                "memo": session.memo,
+                "season_id": session.season_id,
+                "season_name": season.name if season else "?",
+            },
+            "rows": _sheet_rows([player.name for player in session.players], list(session.winners)),
+            "status_message": _STATUS_MESSAGES.get(status or ""),
+        }
+        return templates.TemplateResponse(request, "arena_session.html", context)
+
+    @app.post("/arena/sessions/{session_id}/memo")
+    def arena_session_memo(session_id: int, memo: str = Form("")):
+        conn = connect(db_path)
+        try:
+            session_or_404(conn, session_id)
+            arena_db.update_session_memo(conn, session_id, memo)
+        finally:
+            conn.close()
+        return RedirectResponse(f"/arena/sessions/{session_id}?status=memo_saved", status_code=303)
+
+    @app.post("/arena/sessions/{session_id}/delete")
+    def arena_session_delete(session_id: int):
+        conn = connect(db_path)
+        try:
+            session = session_or_404(conn, session_id)
+            arena_db.delete_session(conn, session_id)
+        finally:
+            conn.close()
+        return RedirectResponse(f"/arena?season={session.season_id}&status=deleted", status_code=303)

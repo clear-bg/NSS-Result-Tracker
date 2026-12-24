@@ -399,6 +399,23 @@ Nintendo Switch Sports「サッカー」のプレイ映像をキャプチャー�
 - セッションの記録先は保存時に選んだシーズン(開催日時がシーズンの期間の外でも変えない、元と同じ)
 - **アリーナのセッションに入っているプレイヤーは`/players`から削除できない**
 
+#### 集計ページ(`/arena`、Issue #554)
+
+元の「アリーナ集計」タブを移したページ。`/admin`のリンク一覧(「記録の入力・修正」)から開く。ページは`web/arena_pages.py`、表は`templates/_arena_sheet.html`(入力ページと詳細ページで共用)、見た目は`static/arena.css`、動きは`static/arena.js`。
+
+- **集計表の寸法・色・罫線は元のXAML(`ArenaView.axaml`)の値をそのまま使う。変えないこと。** セルは40×28px(名前の列は100px)、見出し`#bbbbbb`、名前の列`#dbdbdb`、青`#9BC2E6`、オレンジ`#F8CBAD`、Win/Rankの列`#C6E0B4`、線は`#555555`の1px。外枠は左・上が3px、右・下が2pxの`#808080`。見出しの下・名前の列の右・Win列の左は二重線。ラウンドごとのボタン(39×40px、`-`→`Blue`→`Org`の順に切り替わる)は表の列の真下に並べる
+  - **元から変えた見た目は2点だけ**(どちらもユーザー要望): (1)二重線どうしが交わる2か所(Playerの見出しの右下・Winの見出しの左下)は、2本ずつがそのまま交差する形にした(元は内側の線が角で止まっていた。作者がC#で妥協していた箇所)。(2)表を囲む白い枠(=画像としてコピー・保存する範囲)は、元の「横いっぱい・余白30px」から、表の少し外側を囲む形に狭めた。余白は縦横とも10px(相似の比率(横29px)も試したが、縦と同じ幅にした)
+  - 文字は元のアプリと同じInter(Avaloniaに同梱されていたもの)。`static/fonts/InterVariable.woff2`として同梱している(Inter 4.1の公式リリースのファイルそのまま、SIL Open Font License、ライセンス文は`static/fonts/Inter-LICENSE.txt`)。同梱しないとWindowsの文字(Segoe UI)に元の太さ(Medium)が無く、太く出るため(ユーザーとの相談で決定)。Interに日本語は入っていないため、日本語の名前はPCに入っている文字(Segoe UI→Yu Gothic UI)で出る。画像出力はフォントを読み込み終えてから描く
+- **名前はプレイヤーDBの名前かエイリアスで入力する**(候補は`<datalist>`)。未登録の名前は入力中に赤字にして表の下に並べ、保存時はサーバーが弾く(元と同じ。その場でプレイヤーを追加はしない)。空欄のときに薄く出るA〜Hは元の初期値の名残で、保存はできない
+- 勝ち印・Win・Rankはボタンを押すたびにブラウザで出し直す。保存時はサーバーが`arena.core`で計算し直す
+- **保存後は、保存した内容を表に出したままにする**(元と同じ。保存してから画像をコピーできるように)。`/arena?saved=N`で保存したセッションを表に出し、内容を変えるまで保存ボタンを押せなくする(二重に保存しないため)
+- **入力途中の内容(名前・勝利チーム・メモ)はlocalStorage(キー`nss-arena-draft`)に残す。** 1セッションは1時間ほどかかり、途中でページを閉じる・読み込み直すと入力が消えるため(元はデスクトップアプリでこの心配が無かった)。サーバーが内容を出しているとき(入力の誤りでの差し戻し・保存直後)は下書きを使わず、保存直後に下書きを消す
+- 開催日時は`datetime-local`(初期値はページを開いた時刻)、記録先は進行中のシーズンが初期値。開催日時が記録先のシーズンの開始日より前なら、保存前に確認を出す(元と同じ。保存はできる)
+- **F2で直前に触っていた名前の欄へ戻る**(元と同じ)。名前・メモの欄のEnterでは送信しない
+- **画像のコピー・保存**: 白い枠の内側を2倍の解像度のPNGにする。画面の表をそのまま写すのではなく、同じ寸法・色でcanvasに描き直している(外部のライブラリを使わないため)。**表の見た目を変えるときは`arena.css`と`arena.js`の`renderCanvas`の両方を直すこと**。保存するファイル名は`ArenaTable_yyyyMMdd_HHmm.png`
+- **履歴**: シーズンごとに新しい順。部屋主と上位3人(同じ勝数は同じ順位で出す。元は同率でも1位・2位・3位と振っていた)・メモ。詳細ページ(`/arena/sessions/{id}`)は同じ表を入力欄なしで出し、メモの編集・削除・画像のコピー/保存ができる。削除は確認を挟む
+- 自動更新はしない(入力途中の表が差し替わらないように)
+
 ### 起動時の設定確認ゲート(`startup_gate.py`、Issue #379)
 
 「システムを起動できたこと自体に満足してしまい、専用部屋で遊ぶ日でも`room_type`を`random`のまま起動しっぱなしにしてしまう」といった設定忘れを防ぐため、起動直後は`/admin`・`/rank-entry`のWebダッシュボードだけを開き、OBS Virtual Camera・OBS(obs-websocket)・YouTube連携への実際の接続は`/admin`のフォームを送信するまで一切行わない。
@@ -822,7 +839,7 @@ src/
     ├── rank_warnings.py    # 手動入力されたランク値の矛盾検出(Issue #407、DB/Webに依存しない純粋な判定)
     ├── virtual_camera_status.py # OBS仮想カメラから実際の映像が届いているかの監視(Issue #470)
     ├── youtube_chat.py     # YouTube Liveチャット連動「次に潜る時間」検知(Issue #265)
-    └── web/                # 配信画面向けダッシュボード(server.py: FastAPIアプリ, player_pages.py: プレイヤー管理ページ, tournament_pages.py: 大会一覧・大会ページ, room_setup_pages.py: 専用部屋の設定画面, room_link_pages.py: 出場者・得点/アシストを手で直す入力欄, room_lineup_pages.py: 大会の部屋の出場メンバーと交代, runner.py: 別スレッドでのuvicorn起動, templates/: Jinja2テンプレート, static/: CSS等の静的ファイル)
+    └── web/                # 配信画面向けダッシュボード(server.py: FastAPIアプリ, player_pages.py: プレイヤー管理ページ, arena_pages.py: アリーナの集計ページ(Issue #554), tournament_pages.py: 大会一覧・大会ページ, room_setup_pages.py: 専用部屋の設定画面, room_link_pages.py: 出場者・得点/アシストを手で直す入力欄, room_lineup_pages.py: 大会の部屋の出場メンバーと交代, runner.py: 別スレッドでのuvicorn起動, templates/: Jinja2テンプレート, static/: CSS等の静的ファイル)
 ```
 
 - `detection/`は当面`banner.py` / `rank_ocr.py` / `motion.py` / `league_change.py` / `goal.py` / `match_end.py` / `matchmaking.py` / `vs_rank.py` / `team_color.py` / `virtual_camera.py` / `center_score.py` / `vs_name.py`のフラット構成とする。追加OCRなど将来の機能追加が必要になった段階で、その都度サブディレクトリに整理し直してよい(先回りして細分化しない)

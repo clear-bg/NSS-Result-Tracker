@@ -1,0 +1,519 @@
+/* Issue #554: アリーナの集計ページ(/arena)専用のスタイル。OBSには載せない。
+   集計表(.arena-sheet以下)は元のNSS-Order-Estimator(ArenaView.axaml)のExcel風の見た目を
+   そのまま再現する。数値は元のXAMLの値で、勝手に変えないこと(ユーザーがこだわって作った見た目)。
+   表のまわりは/players・/private-roomsに揃える */
+/* 元のアプリ(Avalonia)に同梱されていた文字。集計表と勝利チームのボタンに使う。
+   Inter 4.1の公式リリース(github.com/rsms/inter)のファイルをそのまま置いている
+   (SIL Open Font License、fonts/Inter-LICENSE.txt)。日本語は入っていないため、
+   日本語の名前はPCに入っている文字で出る */
+@font-face {
+    font-family: "Inter";
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: block;
+    src: url("fonts/InterVariable.woff2") format("woff2");
+}
+
+body {
+    margin: 0;
+    padding: 16px;
+    font-family: sans-serif;
+    color: #222;
+    background: #fff;
+}
+
+.arena-page {
+    max-width: 900px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.arena-back {
+    font-size: 12px;
+    color: #1a73e8;
+    text-decoration: none;
+}
+
+.arena-back:hover {
+    text-decoration: underline;
+}
+
+h1 {
+    font-size: 16px;
+    margin: 0;
+}
+
+h2 {
+    font-size: 14px;
+    margin: 0;
+}
+
+.arena-heading-sub {
+    font-weight: normal;
+    color: #666;
+    font-size: 13px;
+}
+
+.arena-message {
+    margin: 0;
+    font-size: 13px;
+    color: #1e7a34;
+}
+
+.arena-message-error {
+    color: #b3261e;
+}
+
+.arena-note,
+.arena-summary {
+    margin: 0;
+    font-size: 12px;
+    color: #666;
+}
+
+.arena-summary {
+    font-size: 13px;
+    color: #222;
+}
+
+#arena-unknown {
+    color: #b3261e;
+}
+
+#arena-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+/* ===== 集計表(元の見た目の再現。ここから下の寸法・色は元のXAMLの値) ===== */
+
+/* 白い枠(1px #808080)の内側が、画像としてコピー・保存する範囲。
+   元は横いっぱいの枠に余白30pxだったが、表の少し外側を囲む形に狭めた(ユーザー要望)。
+   余白は縦横とも10px(相似の比率(横29px)も試したが、縦と同じ幅にした。ユーザー要望)。
+   変えるときはarena.jsのPAD_X/PAD_Yと、下の.arena-roundsのmargin-leftも合わせること */
+.arena-sheet {
+    box-sizing: border-box;
+    width: fit-content;
+    max-width: 100%;
+    padding: 10px;
+    background: #fff;
+    border: 1px solid #808080;
+    overflow-x: auto;
+    /* 元のアプリの文字(Inter、上の@font-face)。日本語はWindowsの標準の文字 */
+    font-family: Inter, "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
+    font-weight: 500;
+}
+
+/* 外枠: 左・上が3px、右・下が2px */
+.arena-table {
+    display: inline-block;
+    border-style: solid;
+    border-color: #808080;
+    border-width: 3px 2px 2px 3px;
+    line-height: 1;
+}
+
+.arena-row {
+    display: flex;
+}
+
+.arena-row > div {
+    box-sizing: border-box;
+    flex: none;
+    height: 28px;
+    width: 40px;
+    border: 0 solid #555;
+    border-right-width: 1px;
+    border-bottom-width: 1px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    color: #000;
+}
+
+/* 内側にもう1本線を引くセル(二重線)は、中のdivに線を持たせる */
+.arena-row > div > div {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    border: 0 solid #555;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* 見出し行: 下が二重線 */
+.arena-h {
+    background: #bbb;
+    padding-bottom: 1px;
+    font-size: 11px !important;
+    color: #555 !important;
+}
+
+.arena-h > div {
+    border-bottom-width: 1px !important;
+}
+
+.arena-row > .arena-h-player {
+    width: 100px;
+    padding-right: 1px;
+    font-size: 12px !important;
+    color: #333 !important;
+}
+
+.arena-h-player > div {
+    border-right-width: 1px !important;
+}
+
+/* 二重線どうしが交わる2か所(Playerの見出しの右下、Winの見出しの左下)は、内側の線を
+   すき間の1pxまで伸ばして、2本ずつがそのまま交差する形(井の字)にする。
+   元のアプリでは内側の線が角で止まってL字になっていた(作者が妥協していた箇所、ユーザー要望で直した) */
+.arena-h-player,
+.arena-h-win {
+    position: relative;
+}
+
+.arena-h-player::before,
+.arena-h-win::before,
+.arena-h-player::after,
+.arena-h-win::after {
+    content: "";
+    position: absolute;
+    background: #555;
+}
+
+/* 縦の内側の線を下まで */
+.arena-h-player::before,
+.arena-h-win::before {
+    top: 0;
+    bottom: 0;
+    width: 1px;
+}
+
+.arena-h-player::before {
+    right: 1px;
+}
+
+.arena-h-win::before {
+    left: 1px;
+}
+
+/* 横の内側の線を端まで */
+.arena-h-player::after,
+.arena-h-win::after {
+    left: 0;
+    right: 0;
+    bottom: 1px;
+    height: 1px;
+}
+
+.arena-h-win,
+.arena-h-rank {
+    font-size: 12px !important;
+    color: #2e7d32 !important;
+}
+
+/* Win列: 左が二重線 */
+.arena-h-win,
+.arena-win {
+    padding-left: 1px;
+}
+
+.arena-h-win > div,
+.arena-win > div {
+    border-left-width: 1px !important;
+}
+
+/* 名前の列: 右が二重線 */
+.arena-row > .arena-name {
+    width: 100px;
+    background: #dbdbdb;
+    padding-right: 1px;
+    color: #333;
+}
+
+.arena-name > div {
+    border-right-width: 1px !important;
+}
+
+.arena-name-input {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0 2px;
+    border: none;
+    outline: none;
+    background: transparent;
+    text-align: center;
+    font: inherit;
+    font-size: 14px;
+    color: #333;
+    caret-color: #000;
+}
+
+.arena-name-input::placeholder {
+    color: #333;
+    opacity: 0.35;
+}
+
+/* 一覧の候補を開く矢印(datalist)は表の見た目を崩すため出さない */
+.arena-name-input::-webkit-calendar-picker-indicator {
+    display: none !important;
+}
+
+.arena-name-input.arena-name-unknown {
+    color: #b3261e;
+}
+
+.arena-name-text {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    padding: 0 2px;
+}
+
+.arena-team-1 {
+    background: #9bc2e6;
+}
+
+.arena-team-2 {
+    background: #f8cbad;
+}
+
+.arena-win,
+.arena-rank {
+    background: #c6e0b4;
+    color: #333 !important;
+}
+
+/* ===== ラウンドごとの勝利チームのボタン(表の列の真下に並べる) ===== */
+
+/* 左の空き = 枠1 + 余白10 + 外枠3 + 名前の列100 */
+.arena-rounds {
+    display: flex;
+    align-items: center;
+    margin-left: 114px;
+    font-family: Inter, "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
+}
+
+.arena-round-btn {
+    box-sizing: border-box;
+    flex: none;
+    width: 39px;
+    height: 40px;
+    margin: 0 1px 0 0;
+    padding: 0;
+    border: 1px solid #606060;
+    border-radius: 4px;
+    background: #f0f0f0;
+    color: #333;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    font-family: inherit;
+    transition: background-color 0.2s;
+}
+
+.arena-round-btn:hover {
+    background: #e0e0e0;
+}
+
+.arena-round-btn[data-winner="1"] {
+    background: #9bc2e6;
+}
+
+.arena-round-btn[data-winner="1"]:hover {
+    background: #82b1ff;
+}
+
+.arena-round-btn[data-winner="2"] {
+    background: #f8cbad;
+}
+
+.arena-round-btn[data-winner="2"]:hover {
+    background: #ffcc80;
+}
+
+.arena-round-btn-no {
+    margin-top: 4px;
+    font-size: 11px;
+    opacity: 0.9;
+}
+
+.arena-round-btn-team {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    font-size: 13px;
+    font-weight: 900;
+}
+
+.arena-reset {
+    width: 60px;
+    height: 40px;
+    margin-left: 10px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: #d32f2f;
+    color: #fff;
+    font-size: 12px;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+/* ===== 表のまわり(このリポジトリの他のページに合わせる) ===== */
+
+.arena-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 20px;
+    align-items: flex-end;
+}
+
+.arena-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: #555;
+}
+
+.arena-field input,
+.arena-field select,
+.arena-field textarea,
+.arena-history-head select {
+    font: inherit;
+    font-size: 13px;
+    padding: 5px 8px;
+    border: 1px solid #c4c7cc;
+    border-radius: 4px;
+    color: #222;
+    background: #fff;
+}
+
+.arena-field-memo {
+    flex: 1 1 260px;
+}
+
+.arena-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.arena-save,
+.arena-sub,
+.arena-danger {
+    font-size: 13px;
+    padding: 7px 16px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.arena-save {
+    background: #1a73e8;
+    color: #fff;
+}
+
+.arena-save:disabled {
+    background: #c4c7cc;
+    cursor: not-allowed;
+}
+
+.arena-sub {
+    background: #f5f5f5;
+    color: #333;
+    box-shadow: inset 0 0 0 1px #c4c7cc;
+}
+
+.arena-danger {
+    background: #fff;
+    color: #b3261e;
+    box-shadow: inset 0 0 0 1px #b3261e;
+}
+
+.arena-status {
+    font-size: 13px;
+    color: #1e7a34;
+}
+
+.arena-memo-form {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.arena-memo-form .arena-field {
+    align-self: stretch;
+}
+
+.arena-history {
+    margin-top: 12px;
+    border-top: 1px solid #e2e4e8;
+    padding-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.arena-history-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.arena-history-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.arena-history-table td {
+    padding: 7px 8px;
+    border-bottom: 1px solid #e2e4e8;
+    vertical-align: top;
+}
+
+.arena-history-date {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.arena-history-memo {
+    margin-top: 2px;
+    font-size: 12px;
+    color: #666;
+}
+
+.arena-history-actions {
+    white-space: nowrap;
+    text-align: right;
+}
+
+.arena-history-actions a {
+    color: #1a73e8;
+    text-decoration: none;
+    margin-right: 10px;
+}
+
+.arena-delete-form {
+    display: inline;
+}
+
+.arena-link-danger {
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    color: #b3261e;
+    cursor: pointer;
+}
