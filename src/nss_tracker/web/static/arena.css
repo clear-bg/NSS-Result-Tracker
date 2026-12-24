@@ -2,6 +2,18 @@
    集計表(.arena-sheet以下)は元のNSS-Order-Estimator(ArenaView.axaml)のExcel風の見た目を
    そのまま再現する。数値は元のXAMLの値で、勝手に変えないこと(ユーザーがこだわって作った見た目)。
    表のまわりは/players・/private-roomsに揃える */
+/* 元のアプリ(Avalonia)に同梱されていた文字。集計表と勝利チームのボタンに使う。
+   Inter 4.1の公式リリース(github.com/rsms/inter)のファイルをそのまま置いている
+   (SIL Open Font License、fonts/Inter-LICENSE.txt)。日本語は入っていないため、
+   日本語の名前はPCに入っている文字で出る */
+@font-face {
+    font-family: "Inter";
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: block;
+    src: url("fonts/InterVariable.woff2") format("woff2");
+}
+
 body {
     margin: 0;
     padding: 16px;
@@ -89,7 +101,7 @@ h2 {
     background: #fff;
     border: 1px solid #808080;
     overflow-x: auto;
-    /* 元のアプリの文字(Inter)。無ければWindowsの標準の文字 */
+    /* 元のアプリの文字(Inter、上の@font-face)。日本語はWindowsの標準の文字 */
     font-family: Inter, "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
     font-weight: 500;
 }

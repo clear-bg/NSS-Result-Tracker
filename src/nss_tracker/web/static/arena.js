@@ -242,8 +242,14 @@
     return canvas;
   }
 
-  function toBlob(canvas) {
-    return new Promise(function (resolve) { canvas.toBlob(resolve, "image/png"); });
+  // 同梱したInter(arena.cssの@font-face)を読み込み終えてから描く。読み込めなくても
+  // PCに入っている文字で描く
+  function renderBlob() {
+    var loaded = document.fonts && document.fonts.load ? document.fonts.load('500 14px "Inter"') : Promise.resolve();
+    var draw = function () {
+      return new Promise(function (resolve) { renderCanvas().toBlob(resolve, "image/png"); });
+    };
+    return loaded.then(draw, draw);
   }
 
   var copyButton = document.getElementById("arena-copy");
@@ -254,7 +260,7 @@
         return;
       }
       // Safari等でも動くよう、ClipboardItemにはPromiseのまま渡す
-      navigator.clipboard.write([new ClipboardItem({ "image/png": toBlob(renderCanvas()) })]).then(
+      navigator.clipboard.write([new ClipboardItem({ "image/png": renderBlob() })]).then(
         function () { setStatus("クリップボードにコピーしました"); },
         function () { setStatus("コピーに失敗しました"); }
       );
@@ -271,7 +277,7 @@
         var pad = function (value) { return String(value).padStart(2, "0"); };
         name += "_" + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "_" + pad(now.getHours()) + pad(now.getMinutes());
       }
-      toBlob(renderCanvas()).then(function (blob) {
+      renderBlob().then(function (blob) {
         var link = document.createElement("a");
         link.href = URL.createObjectURL(blob);
         link.download = name + ".png";
