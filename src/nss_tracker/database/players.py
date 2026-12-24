@@ -253,7 +253,8 @@ def delete_player(conn: sqlite3.Connection, player_id: int) -> None:
 
     外部キー制約は有効化していないため、エイリアスも明示的に消す。
     大会のエントリーに入っている間は削除できない(PlayerInputError、Issue #518)。専用部屋の
-    メンバー(Issue #528)・大会の部屋の出場メンバー(Issue #536)に入っている間も同じ。
+    メンバー(Issue #528)・大会の部屋の出場メンバー(Issue #536)・アリーナのセッション(Issue #553)に
+    入っている間も同じ。
     試合の出場者に割り当てられていた場合・得点/アシストに結び付いていた場合は、割り当てを外す
     (Issue #529/#530)。
     """
@@ -296,6 +297,22 @@ def delete_player(conn: sqlite3.Connection, player_id: int) -> None:
     if lineup_rooms:
         raise PlayerInputError(
             f"「{current.name}」は大会の部屋の出場メンバーに入っているため削除できません: {'、'.join(lineup_rooms)}"
+        )
+    # Issue #553: アリーナのセッションに入っている間も削除できない(勝数・レートの計算が崩れるため)
+    arena_sessions = conn.execute(
+        "SELECT COUNT(*) FROM arena_session_players WHERE player_id = ?", (player_id,)
+    ).fetchone()[0]
+    if arena_sessions:
+        raise PlayerInputError(
+            f"「{current.name}」はアリーナのセッション({arena_sessions}件)に入っているため削除できません"
+        )
+    # Issue #557: 手で記録した並び順の観測に入っている間も削除できない(並びに穴が空くため)
+    order_observations = conn.execute(
+        "SELECT COUNT(*) FROM arena_order_observation_players WHERE player_id = ?", (player_id,)
+    ).fetchone()[0]
+    if order_observations:
+        raise PlayerInputError(
+            f"「{current.name}」は並び順の観測({order_observations}件)に入っているため削除できません"
         )
     # Issue #529: 試合の出場者に割り当てられていた場合は、割り当てだけを外す(読んだ名前は残る)
     conn.execute(

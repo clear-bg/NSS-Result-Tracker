@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>アリーナ データ</title>
+<link rel="stylesheet" href="/static/arena.css?v={{ arena_css_version }}">
+</head>
+<body>
+{# Issue #556: アリーナのデータページ(ランキングとプレイヤーごとの戦績) #}
+<div class="arena-page arena-page-wide">
+  <a class="arena-back" href="/arena">← アリーナ集計へ戻る</a>
+  <h1>アリーナ データ</h1>
+  {% if error %}<p class="arena-message arena-message-error">{{ error }}</p>{% endif %}
+
+  <form method="get" action="/arena/data" class="arena-fields">
+    <label class="arena-field">シーズン
+      <select name="season" onchange="this.form.submit()">
+        {% for season in seasons %}<option value="{{ season.value }}"{% if season.value == season_value %} selected{% endif %}>{{ season.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="arena-field">プレイヤー
+      <select name="player" onchange="this.form.submit()">
+        <option value="">(選んでください)</option>
+        {% for player in players %}<option value="{{ player.id }}"{% if player.id == selected %} selected{% endif %}>{{ player.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <span class="arena-note">この期間のセッション: {{ session_count }}件</span>
+  </form>
+
+  {% if not ranking %}
+  <p class="arena-note">この期間のセッションはまだありません。</p>
+  {% else %}
+  <div class="arena-data">
+    <section class="arena-card arena-data-ranking">
+      <h2>レートのランキング</h2>
+      <table class="arena-rank-table">
+        <thead><tr><th class="arena-num">順位</th><th>プレイヤー</th><th class="arena-num">レート</th><th class="arena-num">参加</th></tr></thead>
+        <tbody>
+          {% for row in ranking %}
+          <tr{% if row.selected %} class="arena-rank-selected"{% endif %}>
+            <td class="arena-num">{{ row.rank }}</td>
+            <td><a href="/arena/data?season={{ season_value }}&amp;player={{ row.player_id }}">{{ row.name }}</a></td>
+            <td class="arena-num"><span class="arena-rate-dot" style="background: {{ row.color }}"></span>{{ row.rating }}</td>
+            <td class="arena-num">{{ row.sessions }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <div class="arena-rate-legend">
+        {% for band in bands %}<span><span class="arena-rate-dot" style="background: {{ band.color }}"></span>{{ band.label }}</span>{% endfor %}
+      </div>
+    </section>
+
+    <div class="arena-data-detail">
+      {% if not detail %}
+      <p class="arena-note">プレイヤーを選ぶと、戦績が表示されます。</p>
+      {% else %}
+      <h2 class="arena-data-name">{{ detail.name }} <span class="arena-heading-sub">{{ detail.rank }}位</span></h2>
+      <div class="arena-tiles">
+        <div class="arena-tile"><div class="arena-tile-label">参加</div><div class="arena-tile-value">{{ detail.sessions }}<small>回</small></div></div>
+        <div class="arena-tile"><div class="arena-tile-label">1位</div><div class="arena-tile-value">{{ detail.firsts }}<small>回</small></div><div class="arena-tile-sub">{{ detail.first_rate }}</div></div>
+        <div class="arena-tile"><div class="arena-tile-label">レート</div><div class="arena-tile-value"><span class="arena-rate-dot arena-rate-dot-large" style="background: {{ detail.rating_color }}"></span>{{ detail.rating }}</div></div>
+        <div class="arena-tile"><div class="arena-tile-label">平均順位</div><div class="arena-tile-value">{{ detail.average_rank }}<small>位</small></div></div>
+        <div class="arena-tile"><div class="arena-tile-label">ラウンド勝率</div><div class="arena-tile-value">{{ detail.round_rate }}</div><div class="arena-tile-sub">{{ detail.round_wins }} / {{ detail.rounds }}</div></div>
+      </div>
+
+      <section class="arena-card">
+        <h2>レート推移</h2>
+        {% set chart = detail.chart %}
+        <svg class="arena-chart" viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ detail.name }}のレート推移">
+          {% for tick in chart.y_ticks %}
+          <line class="arena-chart-grid" x1="{{ chart.left }}" x2="{{ chart.right }}" y1="{{ tick.y }}" y2="{{ tick.y }}"/>
+          <text class="arena-chart-label" x="{{ chart.left - 6 }}" y="{{ tick.y + 3.5 }}" text-anchor="end">{{ tick.label }}</text>
+          {% endfor %}
+          {% for tick in chart.x_ticks %}
+          <text class="arena-chart-label" x="{{ tick.x }}" y="{{ chart.bottom + 15 }}" text-anchor="middle">{{ tick.label }}</text>
+          {% endfor %}
+          <line class="arena-chart-base" x1="{{ chart.left }}" x2="{{ chart.right }}" y1="{{ chart.base_y }}" y2="{{ chart.base_y }}"/>
+          <polyline class="arena-chart-line" points="{{ chart.polyline }}"/>
+          {% for point in chart.points %}
+          <g class="arena-chart-point">
+            <circle class="arena-chart-dot" cx="{{ point.x }}" cy="{{ point.y }}" r="4"/>
+            <circle class="arena-chart-hit" cx="{{ point.x }}" cy="{{ point.y }}" r="12"><title>{{ point.label }}</title></circle>
+          </g>
+          {% endfor %}
+          <text class="arena-chart-value" x="{{ chart.last.x }}" y="{{ chart.last.y - 9 }}" text-anchor="end">{{ chart.last_label }}</text>
+        </svg>
+        <p class="arena-note">横軸は何回目の参加か。点線は初期レート(1500)。点に合わせると日付とレートが出ます。</p>
+      </section>
+
+      <section class="arena-card">
+        <h2>直近のセッション{% if detail.history_total > history_limit %} <span class="arena-heading-sub">{{ history_limit }}件 / 全{{ detail.history_total }}件</span>{% endif %}</h2>
+        <table class="arena-history-table">
+          <tbody>
+            {% for item in detail.history %}
+            <tr>
+              <td class="arena-history-date">{{ item.held_at }}</td>
+              <td class="arena-data-rank{% if item.rank == 1 %} arena-data-rank-first{% endif %}">{{ item.rank }}位</td>
+              <td class="arena-history-date">{{ item.wins }}勝</td>
+              <td class="arena-history-memo">{{ item.summary }}</td>
+              <td class="arena-history-actions"><a href="/arena/sessions/{{ item.session_id }}">詳細</a></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </section>
+
+      <div class="arena-data-pair">
+        <section class="arena-card">
+          <h2>味方のときの勝率が高い人</h2>
+          {% for item in detail.partners %}
+          <div class="arena-affinity">
+            <div><a href="/arena/data?season={{ season_value }}&amp;player={{ item.player_id }}">{{ item.name }}</a><div class="arena-tile-sub">味方 {{ item.rounds }}ラウンド・{{ item.wins }}勝</div></div>
+            <div class="arena-affinity-rate">{{ item.rate }}</div>
+          </div>
+          {% else %}<p class="arena-note">まだありません。</p>{% endfor %}
+        </section>
+        <section class="arena-card">
+          <h2>相手のときの勝率が低い人</h2>
+          {% for item in detail.rivals %}
+          <div class="arena-affinity">
+            <div><a href="/arena/data?season={{ season_value }}&amp;player={{ item.player_id }}">{{ item.name }}</a><div class="arena-tile-sub">対戦 {{ item.rounds }}ラウンド・{{ item.wins }}勝</div></div>
+            <div class="arena-affinity-rate">{{ item.rate }}</div>
+          </div>
+          {% else %}<p class="arena-note">まだありません。</p>{% endfor %}
+        </section>
+      </div>
+      <p class="arena-note">相性は{{ min_rounds }}ラウンド以上一緒に遊んだ相手だけ、3人まで。勝率はどちらも{{ detail.name }}が勝った割合です。</p>
+
+      <section class="arena-card">
+        <h2>チーム別のラウンド成績</h2>
+        <div class="arena-data-pair">
+          <div class="arena-team-stat"><span class="arena-team-chip arena-team-1">Blue</span><span class="arena-team-rate">{{ detail.blue.rate }}</span><span class="arena-tile-sub">{{ detail.blue.wins }} / {{ detail.blue.rounds }}</span></div>
+          <div class="arena-team-stat"><span class="arena-team-chip arena-team-2">Orange</span><span class="arena-team-rate">{{ detail.orange.rate }}</span><span class="arena-tile-sub">{{ detail.orange.wins }} / {{ detail.orange.rounds }}</span></div>
+        </div>
+      </section>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+</body>
+</html>

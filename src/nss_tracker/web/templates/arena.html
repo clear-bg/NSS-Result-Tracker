@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>アリーナ集計</title>
+<link rel="stylesheet" href="/static/arena.css?v={{ arena_css_version }}">
+</head>
+<body>
+{# Issue #554: アリーナの集計ページ。集計表は元のNSS-Order-Estimatorの見た目(Excel風)を再現し、
+   まわりはこのリポジトリの他のページに合わせる #}
+{% from "_arena_sheet.html" import arena_sheet %}
+<div class="arena-page">
+  <a class="arena-back" href="/admin">← 設定画面へ戻る</a>
+  <h1>アリーナ集計 <span class="arena-heading-sub">8人・14ラウンド</span></h1>
+  <nav class="arena-nav"><a href="/arena/order">並び順の推定</a><a href="/arena/data">データ(ランキング・戦績)</a><a href="/arena/seasons">シーズン管理</a></nav>
+  {% if status_message %}<p class="arena-message">{{ status_message }}</p>{% endif %}
+  {% if error %}<p class="arena-message arena-message-error">{{ error }}</p>{% endif %}
+
+  <form method="post" action="/arena" id="arena-form" data-from-server="{{ 'true' if from_server else 'false' }}" data-just-saved="{{ 'true' if just_saved else 'false' }}">
+    {{ arena_sheet(rows, rounds, true) }}
+    <datalist id="arena-player-names">{% for name in player_names %}<option value="{{ name }}"></option>{% endfor %}</datalist>
+
+    <div class="arena-rounds" id="arena-rounds">
+      {% for round_no in rounds %}
+      <button type="button" class="arena-round-btn" data-round="{{ round_no }}" data-winner="{{ winners[loop.index0] }}" aria-label="{{ round_no }}ラウンド目の勝利チーム">
+        <span class="arena-round-btn-no">R{{ round_no }}</span><span class="arena-round-btn-team">-</span>
+      </button>
+      <input type="hidden" name="winner_{{ round_no }}" value="{{ winners[loop.index0] }}">
+      {% endfor %}
+      <button type="button" class="arena-reset" id="arena-reset">リセット</button>
+    </div>
+    <p class="arena-note" id="arena-unknown" hidden></p>
+
+    <div class="arena-fields">
+      <label class="arena-field">開催日時
+        <input type="datetime-local" name="held_at" id="arena-held-at" value="{{ form.held_at }}" required>
+      </label>
+      <label class="arena-field">記録先
+        <select name="season_id" id="arena-season">
+          {% for season in seasons %}<option value="{{ season.id }}" data-start="{{ season.start_date }}"{% if season.id == form.season_id %} selected{% endif %}>{{ season.name }}{% if season.is_active %}(進行中){% endif %}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="arena-field arena-field-memo">メモ
+        <input type="text" name="memo" id="arena-memo" value="{{ form.memo }}" placeholder="特筆事項など(任意)">
+      </label>
+    </div>
+
+    <div class="arena-actions">
+      <button type="submit" class="arena-save" id="arena-save" disabled>結果を保存する</button>
+      <button type="button" class="arena-sub" id="arena-copy">クリップボードにコピー</button>
+      <button type="button" class="arena-sub" id="arena-download" data-filename="ArenaTable">画像として保存</button>
+      <span class="arena-status" id="arena-status" role="status"></span>
+    </div>
+    <p class="arena-note">F2で名前の入力に戻ります。名前はプレイヤーDB(<a href="/players">/players</a>)の名前かエイリアスで入力します。</p>
+  </form>
+
+  <section class="arena-history">
+    <div class="arena-history-head">
+      <h2>アリーナ履歴</h2>
+      <form method="get" action="/arena">
+        <select name="season" aria-label="履歴を出すシーズン" onchange="this.form.submit()">
+          {% for season in seasons %}<option value="{{ season.id }}"{% if season.id == history_season %} selected{% endif %}>{{ season.name }}</option>{% endfor %}
+        </select>
+      </form>
+    </div>
+    {% if history %}
+    <table class="arena-history-table">
+      <tbody>
+        {% for item in history %}
+        <tr>
+          <td class="arena-history-date">{{ item.held_at }}</td>
+          <td>{{ item.summary }}{% if item.memo %}<div class="arena-history-memo">{{ item.memo }}</div>{% endif %}</td>
+          <td class="arena-history-actions">
+            <a href="/arena/sessions/{{ item.id }}">詳細</a>
+            <form method="post" action="/arena/sessions/{{ item.id }}/delete" class="arena-delete-form" data-label="{{ item.held_at }}">
+              <button type="submit" class="arena-link-danger">削除</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="arena-note">このシーズンのセッションはまだありません。</p>
+    {% endif %}
+  </section>
+</div>
+<script id="arena-known-names" type="application/json">{{ known_names | tojson }}</script>
+<script src="/static/arena.js?v={{ arena_js_version }}"></script>
+</body>
+</html>

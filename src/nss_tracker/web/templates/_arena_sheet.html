@@ -1,0 +1,25 @@
+{# Issue #554: アリーナの集計表。元のNSS-Order-Estimator(ArenaView.axaml)の見た目を再現する。
+   セルの大きさ・色・罫線はarena.css参照。editable=trueなら名前を入力欄にする #}
+{% macro arena_sheet(rows, rounds, editable) %}
+<div class="arena-sheet" id="arena-sheet">
+  <div class="arena-table" id="arena-table">
+    <div class="arena-row">
+      <div class="arena-h arena-h-player"><div>Player</div></div>
+      {% for round_no in rounds %}<div class="arena-h arena-h-round"><div>R{{ round_no }}</div></div>{% endfor %}
+      <div class="arena-h arena-h-win"><div>Win</div></div>
+      <div class="arena-h arena-h-rank"><div>Rank</div></div>
+    </div>
+    {% for row in rows %}
+    <div class="arena-row" data-slot="{{ row.slot }}">
+      <div class="arena-name"><div>
+        {% if editable %}<input type="text" class="arena-name-input" name="name_{{ row.slot }}" value="{{ row.name }}" placeholder="{{ row.placeholder }}" list="arena-player-names" autocomplete="off" spellcheck="false" aria-label="スロット{{ row.slot + 1 }}のプレイヤー">
+        {% else %}<span class="arena-name-text">{{ row.name }}</span>{% endif %}
+      </div></div>
+      {% for cell in row.cells %}<div class="arena-cell arena-team-{{ cell.team }}" data-team="{{ cell.team }}">{% if cell.won %}1{% endif %}</div>{% endfor %}
+      <div class="arena-win"><div>{{ row.wins }}</div></div>
+      <div class="arena-rank">{{ row.rank }}</div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endmacro %}
