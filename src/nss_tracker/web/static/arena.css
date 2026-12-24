@@ -77,10 +77,15 @@ h2 {
 
 /* ===== 集計表(元の見た目の再現。ここから下の寸法・色は元のXAMLの値) ===== */
 
-/* 元: 白い枠(1px #808080)の中に、余白15+15pxを空けて表を置く。画像にするのもこの範囲 */
+/* 白い枠(1px #808080)の内側が、画像としてコピー・保存する範囲。
+   元は横いっぱいの枠に余白30pxだったが、表の少し外側を囲む形に狭めた(ユーザー要望)。
+   余白は表(745×257px)と枠の内側が相似になるようにしている: 縦10px・横29px(どちらも約7.8%)。
+   変えるときはarena.jsのPAD_X/PAD_Yと、下の.arena-roundsのmargin-leftも合わせること */
 .arena-sheet {
     box-sizing: border-box;
-    padding: 30px;
+    width: fit-content;
+    max-width: 100%;
+    padding: 10px 29px;
     background: #fff;
     border: 1px solid #808080;
     overflow-x: auto;
@@ -149,6 +154,48 @@ h2 {
 
 .arena-h-player > div {
     border-right-width: 1px !important;
+}
+
+/* 二重線どうしが交わる2か所(Playerの見出しの右下、Winの見出しの左下)は、内側の線を
+   すき間の1pxまで伸ばして、2本ずつがそのまま交差する形(井の字)にする。
+   元のアプリでは内側の線が角で止まってL字になっていた(作者が妥協していた箇所、ユーザー要望で直した) */
+.arena-h-player,
+.arena-h-win {
+    position: relative;
+}
+
+.arena-h-player::before,
+.arena-h-win::before,
+.arena-h-player::after,
+.arena-h-win::after {
+    content: "";
+    position: absolute;
+    background: #555;
+}
+
+/* 縦の内側の線を下まで */
+.arena-h-player::before,
+.arena-h-win::before {
+    top: 0;
+    bottom: 0;
+    width: 1px;
+}
+
+.arena-h-player::before {
+    right: 1px;
+}
+
+.arena-h-win::before {
+    left: 1px;
+}
+
+/* 横の内側の線を端まで */
+.arena-h-player::after,
+.arena-h-win::after {
+    left: 0;
+    right: 0;
+    bottom: 1px;
+    height: 1px;
 }
 
 .arena-h-win,
@@ -233,11 +280,11 @@ h2 {
 
 /* ===== ラウンドごとの勝利チームのボタン(表の列の真下に並べる) ===== */
 
-/* 左の空き = 枠1 + 余白30 + 外枠3 + 名前の列100 */
+/* 左の空き = 枠1 + 余白29 + 外枠3 + 名前の列100 */
 .arena-rounds {
     display: flex;
     align-items: center;
-    margin-left: 134px;
+    margin-left: 133px;
     font-family: Inter, "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
 }
 

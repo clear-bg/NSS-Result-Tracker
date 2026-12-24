@@ -175,10 +175,10 @@
   });
 
   // ===== 表を画像にする =====
-  // 画面の表(arena.css)と同じ寸法・色でcanvasに描く。元のアプリと同じく、まわりの余白(30px)を
-  // 含めた白い範囲を2倍の解像度で出す
+  // 画面の表(arena.css)と同じ寸法・色でcanvasに描く。画面の白い枠の内側(表のまわりに
+  // 縦10px・横29pxの余白。表と相似になる比率)を、元のアプリと同じく2倍の解像度で出す
   var FONT = 'Inter, "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif';
-  var PAD = 30, NAME_W = 100, CELL_W = 40, CELL_H = 28, LINE = "#555555";
+  var PAD_X = 29, PAD_Y = 10, NAME_W = 100, CELL_W = 40, CELL_H = 28, LINE = "#555555";
 
   function renderCanvas() {
     var rounds = rows[0].querySelectorAll(".arena-cell").length;
@@ -186,16 +186,16 @@
     var tableH = 3 + CELL_H * (rows.length + 1) + 2;
     var scale = 2;
     var canvas = document.createElement("canvas");
-    canvas.width = (tableW + PAD * 2) * scale;
-    canvas.height = (tableH + PAD * 2) * scale;
+    canvas.width = (tableW + PAD_X * 2) * scale;
+    canvas.height = (tableH + PAD_Y * 2) * scale;
     var ctx = canvas.getContext("2d");
     ctx.scale(scale, scale);
     ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, tableW + PAD * 2, tableH + PAD * 2);
+    ctx.fillRect(0, 0, tableW + PAD_X * 2, tableH + PAD_Y * 2);
     // 外枠(左・上3px、右・下2px)
     ctx.fillStyle = "#808080";
-    ctx.fillRect(PAD, PAD, tableW, tableH);
-    var left = PAD + 3, top = PAD + 3;
+    ctx.fillRect(PAD_X, PAD_Y, tableW, tableH);
+    var left = PAD_X + 3, top = PAD_Y + 3;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
