@@ -89,6 +89,7 @@ from nss_tracker.config import (
 )
 from nss_tracker import manual_match, private_room, rank_estimate
 from nss_tracker.database import arena as arena_db
+from nss_tracker.database import arena_order as arena_order_db
 from nss_tracker.database import goal_sides as goal_side_db
 from nss_tracker.database import lineups as lineup_db
 from nss_tracker.database import participants as participant_db
@@ -808,6 +809,7 @@ def connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     vs_screenshot_db.ensure_schema(conn)
     # Issue #553: アリーナ(シーズン・セッション)
     arena_db.ensure_schema(conn)
+    arena_order_db.ensure_schema(conn)
     logger.info("DBに接続しました: %s", Path(db_path).resolve())
     return conn
 

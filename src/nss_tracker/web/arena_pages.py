@@ -33,7 +33,7 @@ from nss_tracker.arena.core import ArenaInputError
 from nss_tracker.database import arena as arena_db
 from nss_tracker.database import players as player_db
 from nss_tracker.timeutil import JST, now_jst
-from nss_tracker.web import arena_data_pages, arena_season_pages
+from nss_tracker.web import arena_data_pages, arena_order_pages, arena_season_pages
 
 _logger = logging.getLogger("nss_tracker.web")
 
@@ -105,6 +105,8 @@ def register_routes(
     arena_season_pages.register_routes(app, db_path, templates, static_asset_version, connect)
     # Issue #556: データ(/arena/data)も別モジュール
     arena_data_pages.register_routes(app, db_path, templates, static_asset_version, connect)
+    # Issue #557: 並び順の推定(/arena/order)
+    arena_order_pages.register_routes(app, db_path, templates, static_asset_version, connect)
 
     def assets() -> dict:
         return {

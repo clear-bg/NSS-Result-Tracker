@@ -440,6 +440,22 @@ Nintendo Switch Sports「サッカー」のプレイ映像をキャプチャー�
 - **チーム別のラウンド成績**: 青・オレンジそれぞれの勝率と勝ち数/ラウンド数
 - 元にあった「既定で選ぶプレイヤー」(設定ファイルの`DefaultPlayerId`)は移していない。自動更新はしない
 
+#### 並び順の推定(`/arena/order`、Issue #557)
+
+元の「順序推定」タブ(シミュレーション)とグラフ表示を移したもの。`/arena`の見出しの下のリンクから開く。計算は`arena/order.py`(DB/Webに依存しない)、保存は`database/arena_order.py`、ページは`web/arena_order_pages.py`。
+
+- **考え方(元と同じ)**: 部屋では部屋主が先頭、他の人はゲームが内部で持つ何らかの順序で並ぶ。見た並びの「隣どうし」を「前の人→後ろの人」の関係として集め、全体の順序を推定する。**部屋主とその次の人の関係は使わない**(部屋主は必ず先頭に来るため)
+- **全体の順序**: 関係を辺とするグラフを強連結成分に分け(前後が矛盾する人たちを1つのまとまりにする)、前に来る人がいなくなったまとまりから順に層にする(元の`OrderSorter.Sort`と同じ)。同じ層の人どうしは前後が分からない
+- **アリーナのセッションの並び(スロット順)は別に保存せず、読むたびにセッションから取り出す**(ユーザーと決めたレートの持ち方(#553)と同じ考え方)。元は保存時にペアの回数を足し込んでいたため、セッションを削除しても推定に残っていた。ペアの回数の表(元の`SequencePairs`)も持たず、並びから読むたびに数える
+- **アリーナ以外の部屋で見た並びは手で記録する**(`arena_order_observations`、部屋主を含めて3〜8人、プレイヤーDBの人だけ)。取り消しは行を消す。元は観測の登録・取り消しの処理はあったが、今の画面からは使われていなかった
+- **予測**: 8人の名前(1番目が部屋主)を入れると、部屋主を先頭に、層の上から順に並べる。データの無い人・プレイヤーDBに無い名前は最後。同じ層の人どうしは入力した順で同じ番号にし、色の帯でまとめる(元と同じ)。予測はURLのクエリ(`?p=`を8つ)で持ち、何も保存しない
+- **「アリーナ集計へ渡す」**: 予測した並びを集計ページの入力途中の内容(localStorageの`nss-arena-draft`)に書いて`/arena`へ移る。勝利チームはリセットする(元と同じ)。入力途中の勝利チームがあれば確認を挟む
+- **矛盾**: 前後が食い違っている人たちのまとまりと、輪の例(A→B→A)を出す。並びを記録してその並びが矛盾に入った場合は、記録したうえで知らせる(記録は止めない)
+- **2人の前後を調べる**: 2人を選ぶと、前の人から後ろの人への関係の道筋を出す(元の`FindPath`。元は画面から使われていなかった)
+- **関係のグラフ**: 層を上から順の行に並べ、関係を矢印で結ぶSVG(回数が多いほど太い線)。元はMermaidのコードを出して別のエディタに貼り付ける形だったが、ページにそのまま描く。矛盾している所は赤い枠・赤い弧。層をまたぐ矢印は間の人の後ろを通る(配置の工夫はしていない)
+- **手で記録した観測に入っているプレイヤーは`/players`から削除できない**
+- 自動更新はしない
+
 ### 起動時の設定確認ゲート(`startup_gate.py`、Issue #379)
 
 「システムを起動できたこと自体に満足してしまい、専用部屋で遊ぶ日でも`room_type`を`random`のまま起動しっぱなしにしてしまう」といった設定忘れを防ぐため、起動直後は`/admin`・`/rank-entry`のWebダッシュボードだけを開き、OBS Virtual Camera・OBS(obs-websocket)・YouTube連携への実際の接続は`/admin`のフォームを送信するまで一切行わない。
@@ -847,13 +863,13 @@ src/
     ├── detection/          # 画像解析ロジック(banner.py: 勝敗バナー判定, rank_ocr.py: ランクOCR, motion.py: ピクセル差分監視, match_end.py: 「試合終了」バナー検知, matchmaking.py: VS画面検知, vs_rank.py: VS画面ランクOCR, team_color.py: チームカラー検知, virtual_camera.py: OBS仮想カメラのプレースホルダー画像検知, center_score.py: ゴール後の中央スコア表示の読み取り, vs_name.py: VS画面の名前タグの読み取り)
     ├── detection_config.py # detection/配下のROI・色閾値をconfig/detection.tomlから読み込むローダー
     ├── state/              # 試合の状態遷移(バナー表示→ランクアニメ→確定→暗転→マッチング)の管理
-    ├── database/           # SQLiteへの読み書き(db.py: 試合・ゴール等, startup_backup.py: 起動時の自動バックアップ(Issue #481), players.py: プレイヤーDB(Issue #517), tournaments.py: 大会・エントリー(Issue #518), room_members.py: 専用部屋のメンバー(Issue #528), participants.py: 試合ごとの出場者(Issue #529)・得点/アシストの結び付け(Issue #530), lineups.py: 大会の部屋の出場メンバーと交代(Issue #536), goal_sides.py: ゴールがどちらの得点か・ゴールの手直し(Issue #522), vs_screenshots.py: VS画面のスクリーンショットと試合の紐付け(Issue #525), arena.py: アリーナのシーズン・セッション(Issue #553))
+    ├── database/           # SQLiteへの読み書き(db.py: 試合・ゴール等, startup_backup.py: 起動時の自動バックアップ(Issue #481), players.py: プレイヤーDB(Issue #517), tournaments.py: 大会・エントリー(Issue #518), room_members.py: 専用部屋のメンバー(Issue #528), participants.py: 試合ごとの出場者(Issue #529)・得点/アシストの結び付け(Issue #530), lineups.py: 大会の部屋の出場メンバーと交代(Issue #536), goal_sides.py: ゴールがどちらの得点か・ゴールの手直し(Issue #522), vs_screenshots.py: VS画面のスクリーンショットと試合の紐付け(Issue #525), arena.py: アリーナのシーズン・セッション(Issue #553), arena_order.py: 並び順の観測データ(Issue #557))
     ├── obs_control.py      # obs-websocket経由のOBSシーン自動切り替え(Issue #83)
     ├── manual_match.py     # 記録漏れ試合の手動追加の入力検証・挿入位置の判定(Issue #489、DB/Webに依存しない純粋な処理)
     ├── match_activity.py   # 試合の処理中かどうかの検知ループ→Webへの受け渡し(Issue #489)
     ├── players.py          # プレイヤーDBの入力の検証・名前の照合キー・最高ランクの並び順(Issue #517、DB/Webに依存しない純粋な処理)
     ├── tournaments/        # 大会(core.py: 入力の検証・出場スタイル・チームの合計(Issue #518、DB/Webに依存しない)。registry.py: 大会固有のコードの入口, zankyo_01/: 残響のHP制(Issue #522))
-    ├── arena/              # アリーナ(core.py: チーム分け・勝数と順位・レート計算・シーズンの期間の検証(Issue #553)・プレイヤーごとの戦績と相性(Issue #556)。DB/Webに依存しない)
+    ├── arena/              # アリーナ(core.py: チーム分け・勝数と順位・レート計算・シーズンの期間の検証(Issue #553)・プレイヤーごとの戦績と相性(Issue #556)。order.py: 部屋での並び順の推定(Issue #557)。DB/Webに依存しない)
     ├── participants.py     # VS画面で読んだ名前の出場者への割り当て(Issue #529)・得点/アシストの結び付け(Issue #530)(DB/Webに依存しない純粋な処理)
     ├── live_match.py       # 進行中の試合の内容の検知ループ→Webへの受け渡し(Issue #522)
     ├── lineups.py          # 大会の部屋の出場メンバーと交代の当てはめ・検証(Issue #536、DB/Webに依存しない純粋な処理)
@@ -863,7 +879,7 @@ src/
     ├── rank_warnings.py    # 手動入力されたランク値の矛盾検出(Issue #407、DB/Webに依存しない純粋な判定)
     ├── virtual_camera_status.py # OBS仮想カメラから実際の映像が届いているかの監視(Issue #470)
     ├── youtube_chat.py     # YouTube Liveチャット連動「次に潜る時間」検知(Issue #265)
-    └── web/                # 配信画面向けダッシュボード(server.py: FastAPIアプリ, player_pages.py: プレイヤー管理ページ, arena_pages.py: アリーナの集計ページ(Issue #554), arena_season_pages.py: アリーナのシーズン管理ページ(Issue #555), arena_data_pages.py: アリーナのデータページ(Issue #556), tournament_pages.py: 大会一覧・大会ページ, room_setup_pages.py: 専用部屋の設定画面, room_link_pages.py: 出場者・得点/アシストを手で直す入力欄, room_lineup_pages.py: 大会の部屋の出場メンバーと交代, runner.py: 別スレッドでのuvicorn起動, templates/: Jinja2テンプレート, static/: CSS等の静的ファイル)
+    └── web/                # 配信画面向けダッシュボード(server.py: FastAPIアプリ, player_pages.py: プレイヤー管理ページ, arena_pages.py: アリーナの集計ページ(Issue #554), arena_season_pages.py: アリーナのシーズン管理ページ(Issue #555), arena_data_pages.py: アリーナのデータページ(Issue #556), arena_order_pages.py: 並び順の推定ページ(Issue #557), tournament_pages.py: 大会一覧・大会ページ, room_setup_pages.py: 専用部屋の設定画面, room_link_pages.py: 出場者・得点/アシストを手で直す入力欄, room_lineup_pages.py: 大会の部屋の出場メンバーと交代, runner.py: 別スレッドでのuvicorn起動, templates/: Jinja2テンプレート, static/: CSS等の静的ファイル)
 ```
 
 - `detection/`は当面`banner.py` / `rank_ocr.py` / `motion.py` / `league_change.py` / `goal.py` / `match_end.py` / `matchmaking.py` / `vs_rank.py` / `team_color.py` / `virtual_camera.py` / `center_score.py` / `vs_name.py`のフラット構成とする。追加OCRなど将来の機能追加が必要になった段階で、その都度サブディレクトリに整理し直してよい(先回りして細分化しない)

@@ -306,6 +306,14 @@ def delete_player(conn: sqlite3.Connection, player_id: int) -> None:
         raise PlayerInputError(
             f"「{current.name}」はアリーナのセッション({arena_sessions}件)に入っているため削除できません"
         )
+    # Issue #557: 手で記録した並び順の観測に入っている間も削除できない(並びに穴が空くため)
+    order_observations = conn.execute(
+        "SELECT COUNT(*) FROM arena_order_observation_players WHERE player_id = ?", (player_id,)
+    ).fetchone()[0]
+    if order_observations:
+        raise PlayerInputError(
+            f"「{current.name}」は並び順の観測({order_observations}件)に入っているため削除できません"
+        )
     # Issue #529: 試合の出場者に割り当てられていた場合は、割り当てだけを外す(読んだ名前は残る)
     conn.execute(
         "UPDATE match_participants SET player_id = NULL, source = NULL WHERE player_id = ?", (player_id,)
