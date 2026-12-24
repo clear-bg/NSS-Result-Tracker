@@ -140,3 +140,99 @@ def test_arena_history_is_filtered_by_season(client):
 def test_admin_links_to_arena_page(client):
     test_client, _ = client
     assert 'href="/arena"' in test_client.get("/admin").text
+
+
+# --- Issue #555: シーズン管理 ---
+
+
+def _seasons(db_path):
+    conn = connect(db_path)
+    try:
+        return {season.name: season for season in arena_db.fetch_seasons(conn)}
+    finally:
+        conn.close()
+
+
+def test_arena_seasons_page_lists_seasons_and_links_from_arena(client):
+    test_client, db_path = client
+    assert 'href="/arena/seasons"' in test_client.get("/arena").text
+    page = test_client.get("/arena/seasons")
+    assert page.status_code == 200
+    assert '<div class="arena-season-current-name">Season1</div>' in page.text
+    assert "進行中にする" not in page.text  # 進行中のシーズンしか無い
+    assert "/arena/seasons/1/delete" not in page.text
+
+
+def test_arena_season_start_new_activate_and_delete(client):
+    test_client, db_path = client
+    response = test_client.post("/arena/seasons/new", follow_redirects=False)
+    assert response.headers["location"] == "/arena/seasons?status=started"
+    seasons = _seasons(db_path)
+    assert seasons["Season2"].is_active and not seasons["Season1"].is_active
+    assert seasons["Season1"].end_date is not None
+    page = test_client.get("/arena/seasons?status=started").text
+    assert "新しいシーズンを始めました。" in page
+    assert "/arena/seasons/1/activate" in page and "/arena/seasons/2/activate" not in page
+    # 進行中のシーズンは削除できない
+    assert test_client.post("/arena/seasons/2/delete").status_code == 400
+
+    response = test_client.post("/arena/seasons/1/activate", follow_redirects=False)
+    assert response.headers["location"] == "/arena/seasons?status=activated"
+    assert _seasons(db_path)["Season1"].is_active
+    # 最新で、進行中でなく、セッションが無いので削除できる
+    assert "/arena/seasons/2/delete" in test_client.get("/arena/seasons").text
+    response = test_client.post("/arena/seasons/2/delete", follow_redirects=False)
+    assert response.headers["location"] == "/arena/seasons?status=deleted"
+    assert list(_seasons(db_path)) == ["Season1"]
+    assert test_client.post("/arena/seasons/2/activate").status_code == 404
+
+
+def test_arena_season_with_sessions_cannot_be_deleted(client):
+    test_client, db_path = client
+    test_client.post("/arena/seasons/new")
+    test_client.post("/arena", data=_form(season_id="2"))
+    test_client.post("/arena/seasons/1/activate")
+    assert "/arena/seasons/2/delete" not in test_client.get("/arena/seasons").text
+    response = test_client.post("/arena/seasons/2/delete")
+    assert response.status_code == 400
+    assert "削除できません" in response.text
+    assert "Season2" in _seasons(db_path)
+
+
+def test_arena_season_edit(client):
+    test_client, db_path = client
+    page = test_client.get("/arena/seasons?edit=1").text
+    assert 'action="/arena/seasons/1" class="arena-fields"' in page
+    response = test_client.post(
+        "/arena/seasons/1",
+        data={"name": " 冬の陣 ", "start_date": "2026-11-01", "end_date": "2026-12-31"},
+        follow_redirects=False,
+    )
+    assert response.headers["location"] == "/arena/seasons?status=updated"
+    season = _seasons(db_path)["冬の陣"]
+    assert (season.start_date.isoformat(), season.end_date.isoformat()) == ("2026-11-01", "2026-12-31")
+    # 終了日を空欄にすると未定に戻る
+    test_client.post("/arena/seasons/1", data={"name": "冬の陣", "start_date": "2026-11-01", "end_date": ""})
+    assert _seasons(db_path)["冬の陣"].end_date is None
+    assert test_client.post("/arena/seasons/99", data={"name": "x", "start_date": "2026-11-01"}).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "data, message",
+    [
+        ({"name": "", "start_date": "2026-01-01", "end_date": ""}, "シーズンの名前を入力してください"),
+        ({"name": "あ", "start_date": "", "end_date": ""}, "開始日を入力してください"),
+        ({"name": "あ", "start_date": "2026-13-01", "end_date": ""}, "開始日の日付が正しくありません"),
+        ({"name": "あ", "start_date": "2026-02-01", "end_date": "2026-01-01"}, "終了日は開始日以降の日付にしてください"),
+        ({"name": "あ", "start_date": "2000-01-01", "end_date": ""}, "指定した期間は他のシーズンと重なっています"),
+    ],
+)
+def test_arena_season_edit_rejects_bad_input_and_keeps_it(client, data, message):
+    test_client, db_path = client
+    test_client.post("/arena/seasons/new")
+    before = _seasons(db_path)["Season2"]
+    response = test_client.post("/arena/seasons/2", data=data)
+    assert response.status_code == 400
+    assert message in response.text
+    assert f'name="start_date" value="{data["start_date"]}"' in response.text
+    assert _seasons(db_path)["Season2"] == before
