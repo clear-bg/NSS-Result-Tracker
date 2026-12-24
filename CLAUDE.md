@@ -416,6 +416,16 @@ Nintendo Switch Sports「サッカー」のプレイ映像をキャプチャー�
 - **履歴**: シーズンごとに新しい順。部屋主と上位3人(同じ勝数は同じ順位で出す。元は同率でも1位・2位・3位と振っていた)・メモ。詳細ページ(`/arena/sessions/{id}`)は同じ表を入力欄なしで出し、メモの編集・削除・画像のコピー/保存ができる。削除は確認を挟む
 - 自動更新はしない(入力途中の表が差し替わらないように)
 
+#### シーズン管理ページ(`/arena/seasons`、Issue #555)
+
+元の「シーズン管理」タブを移したページ。`/arena`の見出しの下のリンクから開く(`/admin`のリンク一覧には足さない。アリーナのページどうしは`/arena`を起点につなぐ)。ページは`web/arena_season_pages.py`(`arena_pages.register_routes`が登録する)。決まり(期間の重なり・削除できる条件等)は上記#553の`arena.core`・`database/arena.py`にあり、ページは呼ぶだけ。
+
+- 上に進行中のシーズンと「新しいシーズンを開始」、その下に全シーズンの表(新しい順。名前・開始日・終了日・セッション数・状態)
+- 「進行中にする」は期間を変えずに進行中の印だけを移す(元の「適用」と同じ)。新しいシーズンの開始・進行中の切り替え・削除は確認を挟む
+- 編集(名前・開始日・終了日)は「編集」を押した行の下にだけ入力欄を開く(`?edit=N`。元は重ねて出すダイアログだった)。終了日を空欄にすると未定に戻る。入力の誤りは入力値を残したまま同じページで知らせる
+- 「削除」は削除できるシーズン(最新・進行中でない・セッションが無い)にだけ出す。サーバー側でも弾く
+- 自動更新はしない
+
 ### 起動時の設定確認ゲート(`startup_gate.py`、Issue #379)
 
 「システムを起動できたこと自体に満足してしまい、専用部屋で遊ぶ日でも`room_type`を`random`のまま起動しっぱなしにしてしまう」といった設定忘れを防ぐため、起動直後は`/admin`・`/rank-entry`のWebダッシュボードだけを開き、OBS Virtual Camera・OBS(obs-websocket)・YouTube連携への実際の接続は`/admin`のフォームを送信するまで一切行わない。
@@ -839,7 +849,7 @@ src/
     ├── rank_warnings.py    # 手動入力されたランク値の矛盾検出(Issue #407、DB/Webに依存しない純粋な判定)
     ├── virtual_camera_status.py # OBS仮想カメラから実際の映像が届いているかの監視(Issue #470)
     ├── youtube_chat.py     # YouTube Liveチャット連動「次に潜る時間」検知(Issue #265)
-    └── web/                # 配信画面向けダッシュボード(server.py: FastAPIアプリ, player_pages.py: プレイヤー管理ページ, arena_pages.py: アリーナの集計ページ(Issue #554), tournament_pages.py: 大会一覧・大会ページ, room_setup_pages.py: 専用部屋の設定画面, room_link_pages.py: 出場者・得点/アシストを手で直す入力欄, room_lineup_pages.py: 大会の部屋の出場メンバーと交代, runner.py: 別スレッドでのuvicorn起動, templates/: Jinja2テンプレート, static/: CSS等の静的ファイル)
+    └── web/                # 配信画面向けダッシュボード(server.py: FastAPIアプリ, player_pages.py: プレイヤー管理ページ, arena_pages.py: アリーナの集計ページ(Issue #554), arena_season_pages.py: アリーナのシーズン管理ページ(Issue #555), tournament_pages.py: 大会一覧・大会ページ, room_setup_pages.py: 専用部屋の設定画面, room_link_pages.py: 出場者・得点/アシストを手で直す入力欄, room_lineup_pages.py: 大会の部屋の出場メンバーと交代, runner.py: 別スレッドでのuvicorn起動, templates/: Jinja2テンプレート, static/: CSS等の静的ファイル)
 ```
 
 - `detection/`は当面`banner.py` / `rank_ocr.py` / `motion.py` / `league_change.py` / `goal.py` / `match_end.py` / `matchmaking.py` / `vs_rank.py` / `team_color.py` / `virtual_camera.py` / `center_score.py` / `vs_name.py`のフラット構成とする。追加OCRなど将来の機能追加が必要になった段階で、その都度サブディレクトリに整理し直してよい(先回りして細分化しない)
