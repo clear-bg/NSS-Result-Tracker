@@ -853,3 +853,145 @@ h2 {
     font-weight: bold;
     color: #333;
 }
+
+/* ===== 並び順の推定(/arena/order、Issue #557) ===== */
+
+.arena-order-input {
+    flex: 0 0 300px;
+}
+
+.arena-order-input form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.arena-order-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+}
+
+.arena-order-row input {
+    flex: 1;
+    min-width: 0;
+    font: inherit;
+    padding: 5px 8px;
+    border: 1px solid #c4c7cc;
+    border-radius: 4px;
+}
+
+.arena-order-no {
+    flex: none;
+    width: 26px;
+    text-align: right;
+    color: #666;
+    font-variant-numeric: tabular-nums;
+}
+
+.arena-order-result,
+.arena-order-layers {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 14px;
+}
+
+.arena-order-result li {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 4px 8px;
+    border-left: 4px solid transparent;
+    border-radius: 3px;
+}
+
+.arena-order-name {
+    font-weight: bold;
+}
+
+/* 前後が分かっていない人どうしを、同じ色の帯でまとめる */
+.arena-order-tied {
+    background: #f6f7f9;
+}
+
+.arena-order-tie-0 { border-left-color: #3987e5; }
+.arena-order-tie-1 { border-left-color: #8ab833; }
+.arena-order-tie-2 { border-left-color: #e0a100; }
+
+.arena-order-layers li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+}
+
+.arena-order-chip {
+    padding: 2px 9px;
+    border: 1px solid #c4c7cc;
+    border-radius: 12px;
+    background: #fff;
+    font-size: 13px;
+}
+
+.arena-order-chip-contra {
+    border-color: #d03b3b;
+    color: #b3261e;
+}
+
+.arena-order-contra {
+    border-color: #e6b3b0;
+    background: #fff8f7;
+}
+
+.arena-order-graph-wrap {
+    overflow-x: auto;
+}
+
+.arena-order-graph {
+    display: block;
+    max-width: none;
+}
+
+.arena-order-edge {
+    fill: none;
+    stroke: #7d8590;
+    opacity: 0.6;
+}
+
+.arena-order-edge:hover {
+    opacity: 1;
+    stroke: #222;
+}
+
+.arena-order-edge-back {
+    stroke: #d03b3b;
+    stroke-dasharray: 5 3;
+}
+
+.arena-order-node rect {
+    fill: #fff;
+    stroke: #8a9099;
+    stroke-width: 1;
+}
+
+.arena-order-node text {
+    font-size: 12px;
+    fill: #222;
+}
+
+.arena-order-node-marked rect {
+    fill: #e8f1fd;
+    stroke: #1a73e8;
+    stroke-width: 2;
+}
+
+/* 入力している人でも、矛盾している人の枠は赤のままにする(塗りは青) */
+.arena-order-node-contra rect {
+    stroke: #d03b3b;
+    stroke-width: 2;
+}

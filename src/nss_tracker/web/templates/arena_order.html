@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>アリーナ 並び順の推定</title>
+<link rel="stylesheet" href="/static/arena.css?v={{ arena_css_version }}">
+</head>
+<body>
+{# Issue #557: 部屋での並び順の推定 #}
+<div class="arena-page arena-page-wide">
+  <a class="arena-back" href="/arena">← アリーナ集計へ戻る</a>
+  <h1>並び順の推定 <span class="arena-heading-sub">これまでに見た並び {{ lineup_count }}件・前後の関係 {{ pair_count }}組</span></h1>
+  {% if status_message %}<p class="arena-message">{{ status_message }}</p>{% endif %}
+  {% if error %}<p class="arena-message arena-message-error">{{ error }}</p>{% endif %}
+
+  <div class="arena-data">
+    <section class="arena-card arena-order-input">
+      <h2>参加者</h2>
+      <p class="arena-note">参加する人の名前を入れます。1番目は部屋主(必ず先頭)です。</p>
+      <form method="get" action="/arena/order" id="arena-order-form">
+        <datalist id="arena-player-names">{% for name in player_names %}<option value="{{ name }}"></option>{% endfor %}</datalist>
+        {% for value in inputs %}
+        <label class="arena-order-row"><span class="arena-order-no">{{ loop.index }}.</span>
+          <input type="text" name="p" value="{{ value }}" list="arena-player-names" autocomplete="off" placeholder="{{ '部屋主' if loop.first else 'プレイヤー ' ~ loop.index }}">
+        </label>
+        {% endfor %}
+        <div class="arena-actions">
+          <button type="submit" class="arena-save">並び順を予測</button>
+          <a class="arena-sub arena-cancel" href="/arena/order">クリア</a>
+        </div>
+        <div class="arena-actions">
+          <button type="submit" class="arena-sub" formmethod="post" formaction="/arena/order/observations" data-confirm="入力した並び(上から順)を、実際に見た並びとして記録しますか?">この並びを観測として記録</button>
+        </div>
+        <p class="arena-note">「観測として記録」は、アリーナ以外の部屋で実際に見た並びを、上から順に入れて押します。アリーナのセッションの並びは保存時に自動で入ります。</p>
+      </form>
+    </section>
+
+    <div class="arena-data-detail">
+      <section class="arena-card">
+        <h2>予測した並び</h2>
+        {% if results %}
+        <ol class="arena-order-result">
+          {% for item in results %}
+          <li class="{% if item.tied %}arena-order-tied arena-order-tie-{{ item.tie_group }}{% endif %}">
+            <span class="arena-order-no">{{ item.order }}.</span>
+            <span class="arena-order-name">{{ item.name }}</span>
+            {% if item.note %}<span class="arena-tile-sub">{{ item.note }}</span>{% endif %}
+          </li>
+          {% endfor %}
+        </ol>
+        <p class="arena-note">同じ番号(色の帯)の人どうしは、前後がまだ分かっていません(入力した順に並べています)。</p>
+        <div class="arena-actions">
+          <button type="button" class="arena-save" id="arena-order-transfer" data-names='{{ transfer_names | tojson }}'>アリーナ集計へ渡す</button>
+        </div>
+        {% else %}
+        <p class="arena-note">名前を入れて「並び順を予測」を押すと、ここに出ます。</p>
+        {% endif %}
+      </section>
+
+      <section class="arena-card">
+        <h2>2人の前後を調べる</h2>
+        <form method="get" action="/arena/order" class="arena-fields">
+          <label class="arena-field">1人目
+            <select name="a"><option value=""></option>{% for player in path_players %}<option value="{{ player.id }}"{% if player.id == path_from %} selected{% endif %}>{{ player.name }}</option>{% endfor %}</select>
+          </label>
+          <label class="arena-field">2人目
+            <select name="b"><option value=""></option>{% for player in path_players %}<option value="{{ player.id }}"{% if player.id == path_to %} selected{% endif %}>{{ player.name }}</option>{% endfor %}</select>
+          </label>
+          <button type="submit" class="arena-sub">調べる</button>
+        </form>
+        {% if path %}
+          {% if path.names %}
+          <p class="arena-summary">{{ path.names | join(" → ") }}{% if path.both %} <span class="arena-message-error">(逆向きの関係もあり、前後が矛盾しています)</span>{% endif %}</p>
+          <p class="arena-note">左の人ほど前(上)に並びます。</p>
+          {% else %}
+          <p class="arena-note">{{ path.first }}と{{ path.second }}の前後は、まだ分かっていません。</p>
+          {% endif %}
+        {% endif %}
+      </section>
+    </div>
+  </div>
+
+  {% if contradictions %}
+  <section class="arena-card arena-order-contra">
+    <h2>前後が矛盾している人たち</h2>
+    {% for group in contradictions %}
+    <p class="arena-summary">{{ group.names | join("、") }}{% if group.cycle %}<span class="arena-tile-sub"> 例: {{ group.cycle }}</span>{% endif %}</p>
+    {% endfor %}
+    <p class="arena-note">見た並びどうしで前後が食い違っています。入力の誤りなら、下の「最近の並び」から取り消すか、アリーナのセッションを直してください。矛盾している人どうしは同じ順位として扱います。</p>
+  </section>
+  {% endif %}
+
+  <section class="arena-card">
+    <h2>全体の順序</h2>
+    {% if layers %}
+    <ol class="arena-order-layers">
+      {% for layer in layers %}
+      <li><span class="arena-order-no">{{ loop.index }}.</span>{% for member in layer %}<span class="arena-order-chip{% if member.contra %} arena-order-chip-contra{% endif %}">{{ member.name }}</span>{% endfor %}</li>
+      {% endfor %}
+    </ol>
+    <p class="arena-note">上の行の人ほど前に並びます。同じ行の人どうしは前後が分かっていません。</p>
+    {% else %}
+    <p class="arena-note">まだ並びのデータがありません。アリーナのセッションを保存するか、並びを観測として記録すると出ます。</p>
+    {% endif %}
+  </section>
+
+  {% if graph %}
+  <section class="arena-card">
+    <h2>関係のグラフ</h2>
+    <div class="arena-order-graph-wrap">
+      <svg class="arena-order-graph" viewBox="0 0 {{ graph.width }} {{ graph.height }}" width="{{ graph.width }}" height="{{ graph.height }}" role="img" aria-label="並び順の関係のグラフ">
+        <defs>
+          <marker id="arena-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 z" fill="#7d8590"/></marker>
+          <marker id="arena-arrow-back" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 z" fill="#d03b3b"/></marker>
+        </defs>
+        {% for label in graph.labels %}<text class="arena-chart-label" x="6" y="{{ label.y }}">{{ label.text }}</text>{% endfor %}
+        {% for edge in graph.edges %}
+        <path class="arena-order-edge{% if edge.backward %} arena-order-edge-back{% endif %}" d="{{ edge.path }}" stroke-width="{{ edge.stroke }}" marker-end="url(#{{ 'arena-arrow-back' if edge.backward else 'arena-arrow' }})"><title>{{ edge.title }}</title></path>
+        {% endfor %}
+        {% for node in graph.nodes %}
+        <g class="arena-order-node{% if node.contra %} arena-order-node-contra{% endif %}{% if node.marked %} arena-order-node-marked{% endif %}">
+          <rect x="{{ node.x }}" y="{{ node.y }}" width="{{ graph.node_w }}" height="{{ graph.node_h }}" rx="4"/>
+          <text x="{{ node.x + graph.node_w / 2 }}" y="{{ node.y + graph.node_h / 2 + 4 }}" text-anchor="middle">{{ node.name | truncate(9, true, "…", 0) }}</text>
+          <title>{{ node.name }}</title>
+        </g>
+        {% endfor %}
+      </svg>
+    </div>
+    <p class="arena-note">矢印は「前の人 → 後ろの人」。何度も見た関係ほど太い線です(線に合わせると回数が出ます)。左の数字は順位。赤い枠と赤い弧は前後が矛盾している所、青く塗った人は今入力している人です。</p>
+  </section>
+  {% endif %}
+
+  <section class="arena-card">
+    <h2>最近の並び{% if lineup_count > recent_limit %} <span class="arena-heading-sub">{{ recent_limit }}件 / 全{{ lineup_count }}件</span>{% endif %}</h2>
+    {% if recent %}
+    <table class="arena-history-table">
+      <tbody>
+        {% for item in recent %}
+        <tr>
+          <td class="arena-history-date">{{ item.at }}</td>
+          <td class="arena-history-date">{{ "手で記録" if item.manual else "アリーナ" }}</td>
+          <td>{{ item.names | join(" / ") }}</td>
+          <td class="arena-history-actions">
+            {% if item.manual %}
+            <form method="post" action="/arena/order/observations/{{ item.id }}/delete" class="arena-delete-form" data-confirm="{{ item.at }} の観測を取り消しますか?"><button type="submit" class="arena-link-danger">取り消す</button></form>
+            {% else %}
+            <a href="/arena/sessions/{{ item.id }}">詳細</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="arena-note">先頭が部屋主。部屋主とその次の人の関係は推定に使いません(部屋主は必ず先頭に来るため)。</p>
+    {% else %}
+    <p class="arena-note">まだありません。</p>
+    {% endif %}
+  </section>
+</div>
+<script>
+(function () {
+  "use strict";
+  // 確認を挟む操作(formactionで送り先を変えるボタンにも対応する)
+  Array.prototype.forEach.call(document.querySelectorAll("form"), function (form) {
+    form.addEventListener("submit", function (event) {
+      var message = (event.submitter && event.submitter.dataset.confirm) || form.dataset.confirm;
+      if (message && !window.confirm(message)) event.preventDefault();
+    });
+  });
+  // (入力の途中でEnterを押すと予測になる。記録はボタンを押したときだけ)
+  // 予測した並びを、アリーナ集計の入力途中の内容(下書き)として渡す
+  var transfer = document.getElementById("arena-order-transfer");
+  if (transfer) {
+    transfer.addEventListener("click", function () {
+      var names = JSON.parse(transfer.dataset.names);
+      var key = "nss-arena-draft";
+      try {
+        var draft = JSON.parse(localStorage.getItem(key) || "null");
+        var started = draft && (draft.winners || []).some(function (winner) { return winner; });
+        if (started && !window.confirm("アリーナ集計に入力途中の内容があります。名前を置き換えて、勝利チームをリセットしますか?")) return;
+        while (names.length < 8) names.push("");
+        localStorage.setItem(key, JSON.stringify({ names: names.slice(0, 8), winners: [], memo: (draft && draft.memo) || "" }));
+      } catch (error) {
+        window.alert("このブラウザでは渡せません(localStorageが使えません)");
+        return;
+      }
+      window.location.href = "/arena";
+    });
+  }
+})();
+</script>
+</body>
+</html>
