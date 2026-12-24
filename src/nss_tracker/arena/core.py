@@ -163,6 +163,119 @@ def replay(sessions: Iterable[SessionResult]) -> dict[int, Standing]:
     return standings
 
 
+# --- プレイヤーごとの戦績・相性(Issue #556) ---
+
+# 相性(味方・相手としての勝率)に出すのは、この数以上のラウンドを一緒に遊んだ相手だけ
+AFFINITY_MIN_ROUNDS = 5
+AFFINITY_TOP_COUNT = 3
+
+
+@dataclass(frozen=True)
+class SessionLineup:
+    """1セッションの並び(スロット順のプレイヤー)とラウンドごとの勝利チーム。"""
+
+    player_ids: Sequence[int]
+    winners: Sequence[int]
+
+
+@dataclass
+class PlayerStats:
+    """あるプレイヤーの戦績(渡したセッションの範囲)。"""
+
+    sessions: int = 0
+    firsts: int = 0  # 1位(同率を含む)の回数
+    rank_total: int = 0
+    blue_rounds: int = 0
+    blue_wins: int = 0
+    orange_rounds: int = 0
+    orange_wins: int = 0
+
+    @property
+    def average_rank(self) -> Optional[float]:
+        return self.rank_total / self.sessions if self.sessions else None
+
+    @property
+    def first_rate(self) -> Optional[float]:
+        return self.firsts / self.sessions if self.sessions else None
+
+    @property
+    def rounds(self) -> int:
+        return self.blue_rounds + self.orange_rounds
+
+    @property
+    def round_wins(self) -> int:
+        return self.blue_wins + self.orange_wins
+
+
+@dataclass
+class Affinity:
+    """ある相手と同じチーム(または相手チーム)だったラウンドの数と、そのうち自分が勝った数。"""
+
+    player_id: int
+    rounds: int = 0
+    wins: int = 0
+
+    @property
+    def win_rate(self) -> float:
+        return self.wins / self.rounds if self.rounds else 0.0
+
+
+@dataclass
+class PlayerDetails:
+    stats: PlayerStats
+    partners: dict[int, Affinity]  # 味方だったとき
+    rivals: dict[int, Affinity]  # 相手だったとき
+
+    def best_partners(self) -> list[Affinity]:
+        """味方のときの勝率が高い相手(勝率の高い順→ラウンド数の多い順)。"""
+        return _top_affinities(self.partners.values(), best=True)
+
+    def worst_rivals(self) -> list[Affinity]:
+        """相手のときの自分の勝率が低い相手(勝率の低い順→ラウンド数の多い順)。"""
+        return _top_affinities(self.rivals.values(), best=False)
+
+
+def _top_affinities(affinities: Iterable[Affinity], best: bool) -> list[Affinity]:
+    enough = [item for item in affinities if item.rounds >= AFFINITY_MIN_ROUNDS]
+    enough.sort(key=lambda item: (-item.win_rate if best else item.win_rate, -item.rounds, item.player_id))
+    return enough[:AFFINITY_TOP_COUNT]
+
+
+def player_details(player_id: int, sessions: Iterable[SessionLineup]) -> PlayerDetails:
+    """プレイヤーの戦績と、他の人との相性を数える。出ていないセッションは数えない。"""
+    stats = PlayerStats()
+    partners: dict[int, Affinity] = {}
+    rivals: dict[int, Affinity] = {}
+    for session in sessions:
+        if player_id not in session.player_ids:
+            continue
+        slot = list(session.player_ids).index(player_id)
+        rank = rank_by_wins(count_wins(session.winners))[slot]
+        stats.sessions += 1
+        stats.rank_total += rank
+        if rank == 1:
+            stats.firsts += 1
+        for round_no, winner in enumerate(session.winners, start=1):
+            if winner not in (BLUE, ORANGE):
+                continue
+            team = team_of(round_no, slot)
+            won = winner == team
+            if team == BLUE:
+                stats.blue_rounds += 1
+                stats.blue_wins += won
+            else:
+                stats.orange_rounds += 1
+                stats.orange_wins += won
+            for other_slot, other_id in enumerate(session.player_ids):
+                if other_id == player_id:
+                    continue
+                table = partners if team_of(round_no, other_slot) == team else rivals
+                affinity = table.setdefault(other_id, Affinity(other_id))
+                affinity.rounds += 1
+                affinity.wins += won
+    return PlayerDetails(stats, partners, rivals)
+
+
 # --- シーズン ---
 
 
