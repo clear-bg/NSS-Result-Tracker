@@ -13,6 +13,8 @@ MODULESに1行足すと、テーブルの作成・試合の保存・ページの
 - OVERLAY_LABELS: 登録する/overlay/xxxの表示名
 - ADMIN_LINKS: /adminに並べるページ((パス, 表示名)の並び)
 - room_page(room_id): 部屋ごとの独自ページ((パス, 表示名)。無ければNone)
+- OBS_SCENES: この大会の部屋を選んでいる間に使うOBSのシーン(TournamentObsScenes、無ければNone。
+  tournament_scenes.py参照)
 
 このモジュールはdb.pyからimportされるため、各パッケージのトップレベルではdb.py・web/を
 importしない(ページのコードはregister_routesの中でimportする)。
@@ -24,6 +26,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from nss_tracker.tournaments import zankyo_01
+from nss_tracker.tournaments.obs_scenes import TournamentObsScenes
 
 MODULES = (zankyo_01,)
 
@@ -37,6 +40,15 @@ class WebContext:
     static_asset_version: Callable[[str], str]
     overlay_debug_bg_style: Callable
     room_team_colors: Callable[[Optional[str], list], dict]
+
+
+def obs_scenes(conn: sqlite3.Connection, tournament_id: int) -> Optional[TournamentObsScenes]:
+    """大会専用のOBSのシーン。持たない大会ならNone。"""
+    row = conn.execute("SELECT code FROM tournaments WHERE id = ?", (tournament_id,)).fetchone()
+    for module in MODULES:
+        if row is not None and module.CODE == row[0]:
+            return module.OBS_SCENES
+    return None
 
 
 def room_page(code: Optional[str], room_id: int) -> Optional[dict]:
