@@ -22,7 +22,7 @@ from nss_tracker.private_room import TournamentSelection
 from nss_tracker.state.match_state import GoalEvent, LiveMatchView, MatchResult
 from nss_tracker.timeutil import JST
 from nss_tracker.tournaments import core
-from nss_tracker.tournaments.zankyo_01 import store
+from nss_tracker.tournaments.zankyo_01 import rules, store
 from nss_tracker.web.server import create_app
 
 _BASE_TIME = datetime(2027, 1, 10, 21, 0, tzinfo=JST)
@@ -280,6 +280,21 @@ def test_pages_link_to_the_hp_page(room):
     assert "/tournaments/zankyo_01/hp" in room.client.get("/admin").text
     response = room.client.get("/tournaments/zankyo_01/hp", follow_redirects=False)
     assert response.headers["location"] == room.base
+
+
+def test_open_questions_are_shown_even_without_a_room(tmp_path):
+    connect(tmp_path / "empty.db").close()
+    text = TestClient(create_app(tmp_path / "empty.db")).get("/tournaments/zankyo_01/hp").text
+    assert "残響の部屋がまだありません" in text
+    assert '<details class="zk-details" open>' in text
+    for question, assumption in rules.OPEN_QUESTIONS:
+        assert question in text and assumption in text
+
+
+def test_open_questions_are_folded_on_the_room_page(room):
+    text = room.client.get(room.base).text
+    assert '<details class="zk-details">' in text
+    assert rules.OPEN_QUESTIONS[0][0] in text
 
 
 def test_player_names_are_not_sent_to_the_widget(room):

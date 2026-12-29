@@ -432,7 +432,12 @@ def register_routes(app: FastAPI, context) -> None:
             return _TEMPLATES.TemplateResponse(
                 request,
                 "zankyo_no_room.html",
-                {"base_css": f"/static/private_rooms.css?v={context.static_asset_version('private_rooms.css')}"},
+                {
+                    "base_css": f"/static/private_rooms.css?v={context.static_asset_version('private_rooms.css')}",
+                    "page_css": _asset_url("zankyo_room.css"),
+                    "open_questions": rules.OPEN_QUESTIONS,
+                    "questions_open": True,  # 部屋が無い間は他に見るものが無いため、最初から開いておく
+                },
             )
         return RedirectResponse(url=f"/tournaments/zankyo_01/hp/{room_id}", status_code=303)
 
