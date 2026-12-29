@@ -31,14 +31,21 @@
     return state.match + "試合目\n/ " + state.max_matches;
   }
 
+  // 配信の枠(overlay_zankyo_frame.js、Issue #566)に、読み直した内容とHPが減った側を伝える
+  function notify(state, damaged) {
+    document.dispatchEvent(new CustomEvent("zankyo-state", { detail: { state: state, damaged: damaged } }));
+  }
+
   function render(state) {
     widget.hidden = !state;
     if (!state) {
       previous = null;
+      notify(null, []);
       return;
     }
     // 部屋・対戦が変わったときのHPの戻りは、増減として出さない
     var comparable = previous && previous.room_id === state.room_id && previous.bout === state.bout;
+    var damaged = [];
     ["mine", "opponent"].forEach(function (key) {
       var data = state.sides[key];
       var side = document.getElementById("zo-" + key);
@@ -58,10 +65,14 @@
       }
       if (comparable && previous.sides[key].hp !== data.hp) {
         showChange(side, data.hp - previous.sides[key].hp);
+        if (data.hp < previous.sides[key].hp) {
+          damaged.push(key);
+        }
       }
     });
     center.textContent = centerText(state);
     previous = state;
+    notify(state, damaged);
   }
 
   function poll() {

@@ -375,6 +375,12 @@ Nintendo Switch Sports「サッカー」のプレイ映像をキャプチャー�
 - レッグバンドの人数は出場者から自動で数え、手で上書きもできる。出場者はVS画面で4人とも分かればその人たち、足りなければ記録した出場メンバー(#536)、それも無ければ4人ちょうどのエントリー
 - 対戦の区切りは、決着した次の試合から自動で新しい対戦。途中で切り上げたときは「この試合から新しい対戦」で区切る
 - OBSウィジェット(`/overlay/zankyo_01/hp`)は、HPバーを動かすため`overlay-refresh.js`(body差し替え)を使わず、JSONを0.5秒ごとに読んで値だけを書き換える。`/admin`で残響の部屋を選んでいる間だけ出す。得点者の名前は出さない
+- **残響用のOBSシーン(Issue #566)**: `/admin`で残響の部屋を選んでいる間だけ、OBSシーン自動切替の行き先を`残響_試合中`・`残響_試合間`にする。普段のシーン(`Switch`・`BetweenMatches`)は変えない(ユーザー要望)。配置と装飾はモックアップから、ゲームを右下に縮めて上の帯にHPを出す案・濃紺に「残響」の文字から広がる波紋の案をユーザーと選んだ
+  - シーンを持つ大会は`tournaments/<大会ID>/__init__.py`の`OBS_SCENES`で決める(無ければNone=普段のシーン)。検知ループが`tournament_scenes.py`の`sync()`を毎フレーム呼び、選択が変わったときだけ`ObsSceneController.use_tournament_scenes()`を呼ぶ。部屋を作った・「続き」を選んだ・選択を外した時点でも、その場で切り替える。「新しい部屋」を選んだだけで部屋がまだ無い間は普段のシーンのまま
+  - OBSに大会用のシーンが無ければWARNINGを出して普段のシーンを使う。`OBS_SCENE_SWITCHING_ENABLED`が`false`なら切り替えない
+  - 枠(`/overlay/zankyo_01/match`・`/overlay/zankyo_01/between`)は1920x1080の1枚のページで、OBSではゲーム画面の下に敷く。ゲームの位置(`GAME_AREAS`)を変えるときはOBS側も揃える。時計も枠に描く(既存の時計は背景が黒で、濃紺の中で浮くため)。合計ランク比較は専用部屋では数字が入らないため置いていない
+  - 検知への影響は無い(仮想カメラは配信中のシーンではなく`Result-Tracker`シーンに固定されているため。2026-12-29にOBSの設定で確認)
+  - OBSのブラウザソースは表示中のシーンにあるときだけ描画される(obs-websocketで画像を撮って確かめるときは、そのシーンを表示する必要がある)
 - HPのページは1秒ごとに中身を読み直すが、入力の途中は差し替えない(#307と同じ事故を防ぐため)
 
 ### アリーナ(`arena/`、親Issue #552)
@@ -865,6 +871,7 @@ src/
     ├── state/              # 試合の状態遷移(バナー表示→ランクアニメ→確定→暗転→マッチング)の管理
     ├── database/           # SQLiteへの読み書き(db.py: 試合・ゴール等, startup_backup.py: 起動時の自動バックアップ(Issue #481), players.py: プレイヤーDB(Issue #517), tournaments.py: 大会・エントリー(Issue #518), room_members.py: 専用部屋のメンバー(Issue #528), participants.py: 試合ごとの出場者(Issue #529)・得点/アシストの結び付け(Issue #530), lineups.py: 大会の部屋の出場メンバーと交代(Issue #536), goal_sides.py: ゴールがどちらの得点か・ゴールの手直し(Issue #522), vs_screenshots.py: VS画面のスクリーンショットと試合の紐付け(Issue #525), arena.py: アリーナのシーズン・セッション(Issue #553), arena_order.py: 並び順の観測データ(Issue #557))
     ├── obs_control.py      # obs-websocket経由のOBSシーン自動切り替え(Issue #83)
+    ├── tournament_scenes.py # 大会を選んでいる間だけ、大会用のOBSシーンを使う(Issue #566)
     ├── manual_match.py     # 記録漏れ試合の手動追加の入力検証・挿入位置の判定(Issue #489、DB/Webに依存しない純粋な処理)
     ├── match_activity.py   # 試合の処理中かどうかの検知ループ→Webへの受け渡し(Issue #489)
     ├── players.py          # プレイヤーDBの入力の検証・名前の照合キー・最高ランクの並び順(Issue #517、DB/Webに依存しない純粋な処理)

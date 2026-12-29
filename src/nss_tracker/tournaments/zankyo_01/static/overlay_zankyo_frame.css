@@ -1,0 +1,71 @@
+/* 残響の配信画面の枠(Issue #566)。HPの表示の土台はoverlay_zankyo_hp.css */
+.zf-page {
+    --ground: #0c1230;
+    --echo: #8fb4ff;
+    --mine: #6db8f5;
+    --opponent: #f58a8a;
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--ground);
+    font-family: "Zen Kaku Gothic New", sans-serif;
+    font-weight: 700;
+}
+.zf-echo { position: absolute; inset: 0; width: 1920px; height: 1080px; }
+.zf-echo circle { fill: none; stroke: var(--echo); }
+
+/* HPが減ったときに「残響」の文字から広がる波紋 */
+.zf-echo .zf-wave { stroke-width: 7; opacity: 0; transform-box: fill-box; transform-origin: center; animation: zf-wave 2.4s cubic-bezier(0.2, 0.6, 0.4, 1) both; vector-effect: non-scaling-stroke; }
+.zf-echo .zf-wave-blue { stroke: #6db8f5; }
+.zf-echo .zf-wave-red { stroke: #ff8080; }
+@keyframes zf-wave {
+    0% { transform: scale(0.03); opacity: 0; }
+    8% { opacity: 1; }
+    70% { opacity: 0.55; }
+    100% { transform: scale(1); opacity: 0; }
+}
+
+.zf-clock { position: absolute; left: 0; top: 0; width: 240px; font: 700 28px "Roboto", sans-serif; text-align: center; font-variant-numeric: tabular-nums; }
+.zf-clock div { font-size: 60px; line-height: 78px; }
+.zf-clock small { font-size: 30px; }
+.zf-clock hr { margin: 4px 10px 6px; border: 0; border-top: 2px solid #fff; }
+
+.zf-name { position: absolute; font: 700 72px/1 "Shippori Mincho B1", serif; letter-spacing: 0.12em; text-indent: 0.12em; text-align: center; }
+.zf-game { position: absolute; outline: 3px solid var(--echo); background: #060918; display: grid; place-items: center; color: #ffffff80; }
+
+.zf-rounds h2 { margin: 0; color: #c4d2f2; }
+.zf-rounds ol { margin: 0; padding: 0; list-style: none; }
+.zf-mine { color: var(--mine); }
+.zf-opponent { color: var(--opponent); }
+.zf-number { font-family: "Roboto", sans-serif; font-variant-numeric: tabular-nums; }
+.zf-live { color: #a9c6ff; }
+.zf-empty { color: #ffffff59; }
+
+/* 試合中: 上の帯にHP、左の欄に試合ごとの記録 */
+.zf-match .zf-hp { position: absolute; left: 290px; top: 2px; }
+.zf-match .zo-widget { width: 1580px; grid-template-columns: 1fr 170px 1fr; }
+.zf-match .zf-name { left: 0; top: 949px; width: 237px; }
+.zf-match .zf-rounds { position: absolute; left: 22px; top: 152px; width: 193px; }
+.zf-match .zf-rounds h2 { font-size: 22px; padding-bottom: 6px; border-bottom: 2px solid var(--echo); }
+.zf-match .zf-rounds li { padding: 9px 0; border-bottom: 1px solid #ffffff26; }
+.zf-match .zf-rounds small { display: block; font-size: 19px; line-height: 1.3; color: #c4d2f2; }
+.zf-match .zf-rounds b { display: block; font-size: 32px; line-height: 1.2; }
+.zf-match .zf-hp-row { display: flex; justify-content: space-between; font-size: 24px; line-height: 1.2; }
+
+/* 試合間: 縮小したゲームの右に記録の表、下に大きなHP */
+.zf-between .zf-name { left: 1400px; top: 30px; width: 400px; font-size: 96px; }
+.zf-between .zf-hp { position: absolute; left: 40px; top: 820px; transform: scale(1.7); transform-origin: 0 0; }
+.zf-between .zo-widget { width: 1082px; padding: 10px 0; }
+.zf-between .zf-rounds { position: absolute; left: 1204px; top: 176px; width: 676px; }
+.zf-between .zf-rounds h2 { font-size: 34px; }
+.zf-between table { width: 100%; border-collapse: collapse; font-size: 27px; }
+.zf-between th { font-size: 20px; color: #c4d2f2; text-align: left; padding: 10px 8px; border-bottom: 2px solid var(--echo); white-space: nowrap; }
+.zf-between th[colspan] { text-align: right; }
+.zf-between td { height: 70px; padding: 0 8px; border-bottom: 1px solid #ffffff26; white-space: nowrap; }
+.zf-between td.zf-number { text-align: right; font-size: 32px; width: 62px; }
+.zf-between .zf-item { display: block; font-size: 20px; line-height: 1.35; }
+
+@media (prefers-reduced-motion: reduce) {
+    .zf-wave { display: none; }
+}

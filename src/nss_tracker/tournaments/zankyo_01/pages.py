@@ -6,6 +6,10 @@
 - `/overlay/zankyo_01/hp`: OBSのブラウザソース用のHP表示。/adminでこの大会の部屋を選んでいる間
   だけ出す(選んでいなければ何も出さない)。`?debug_bg=1`のときは最新の部屋を出す。
   得点者の名前は配信画面に出さない
+- `/overlay/zankyo_01/match`・`/overlay/zankyo_01/between`: 配信画面の枠(1920x1080、Issue #566)。
+  OBSではゲーム画面の下に敷く。HPの表示は`/overlay/zankyo_01/hp`と同じもの(_zankyo_hp_widget.html・
+  overlay_zankyo_hp.js)で、時計・対戦の記録・波紋の動きだけをoverlay_zankyo_frame.jsが足す。
+  ゲームを置く位置はGAME_AREASで、OBS側のゲーム画面の位置・大きさと揃える
 
 試合中もゴールを検知するたびに変わるよう、ページは中身(`.../hp/{部屋ID}/body`)を、ウィジェットは
 JSON(`/api/tournaments/zankyo_01/hp`)を短い間隔で読み直す。他のウィジェットのように`<body>`を
@@ -43,6 +47,9 @@ _STATIC_PATH = "/tournament-static/zankyo_01"
 SIDE_LABELS = {"mine": "自チーム", "opponent": "相手"}
 OVERLAY_INTERVAL_MS = 500
 PAGE_INTERVAL_MS = 1000
+
+# 配信の枠ごとの、ゲーム画面を置く位置(左, 上, 幅, 高さ)
+GAME_AREAS = {"match": (240, 135, 1680, 945), "between": (40, 150, 1120, 630)}
 
 
 def _asset_url(filename: str) -> str:
@@ -98,7 +105,30 @@ def _hp_state(conn: sqlite3.Connection, data: store.RoomData, bouts: list[rules.
             }
             for side in SIDES
         },
+        "rounds": _round_rows(data, bout),
     }
+
+
+def _round_rows(data: store.RoomData, bout: Optional[rules.BoutCalc]) -> list[dict]:
+    """今の対戦の試合ごとの記録(配信の枠に出す、Issue #566)。計算に入れない試合は出さない。"""
+    if bout is None:
+        return []
+    views = {view.key: view for view in data.matches}
+    rows = []
+    for calc in bout.matches:
+        view = views[calc.key]
+        if view.key == "upcoming" or calc.number is None:
+            continue
+        rows.append(
+            {
+                "number": calc.number,
+                "live": view.live,
+                "score": list(view.score) if view.score else None,
+                "items": {side: rules.ITEMS.get(view.settings.items[side]) for side in SIDES},
+                "hp": dict(calc.hp_after),
+            }
+        )
+    return rows
 
 
 def _choice_options(data: store.RoomData) -> list[dict]:
@@ -518,3 +548,30 @@ def register_routes(app: FastAPI, context) -> None:
                 "overlay_js": _asset_url("overlay_zankyo_hp.js"),
             },
         )
+
+    def frame(request: Request, view: str):
+        debug_style = context.overlay_debug_bg_style(request)
+        return _TEMPLATES.TemplateResponse(
+            request,
+            "overlay_zankyo_frame.html",
+            {
+                "view": view,
+                "debug": bool(debug_style),
+                "game": dict(zip(("left", "top", "width", "height"), GAME_AREAS[view])),
+                "api_url": "/api/tournaments/zankyo_01/hp" + ("?latest=1" if debug_style else ""),
+                "interval_ms": OVERLAY_INTERVAL_MS,
+                "max_matches": rules.MAX_MATCHES,
+                "hp_css": _asset_url("overlay_zankyo_hp.css"),
+                "hp_js": _asset_url("overlay_zankyo_hp.js"),
+                "frame_css": _asset_url("overlay_zankyo_frame.css"),
+                "frame_js": _asset_url("overlay_zankyo_frame.js"),
+            },
+        )
+
+    @app.get("/overlay/zankyo_01/match")
+    def zankyo_match_frame(request: Request):
+        return frame(request, "match")
+
+    @app.get("/overlay/zankyo_01/between")
+    def zankyo_between_frame(request: Request):
+        return frame(request, "between")

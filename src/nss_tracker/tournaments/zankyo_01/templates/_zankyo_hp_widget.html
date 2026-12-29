@@ -1,0 +1,10 @@
+<div class="zo-widget" id="zo-widget" hidden>
+  {% for side in ["mine", "opponent"] %}
+  <div class="zo-side zo-{{ side }}" id="zo-{{ side }}">
+    <div class="zo-line"><span class="zo-name"></span><span class="zo-hp"><span class="zo-value"></span><span class="zo-pop" aria-hidden="true"></span></span></div>
+    <div class="zo-bar"><span class="zo-lag"></span><span class="zo-fill"></span></div>
+    <div class="zo-tags"></div>
+  </div>
+  {% endfor %}
+  <div class="zo-center" id="zo-center"></div>
+</div>
