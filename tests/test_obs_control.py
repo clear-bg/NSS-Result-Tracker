@@ -12,6 +12,7 @@ from obsws_python.error import OBSSDKError
 
 import nss_tracker.obs_control as obs_control_module
 from nss_tracker.obs_control import ObsSceneController
+from nss_tracker.tournaments.obs_scenes import TournamentObsScenes
 
 
 class _FakeSceneListResponse:
@@ -280,3 +281,57 @@ def test_connect_failure_skips_browser_source_refresh(monkeypatch, caplog):
         )
 
     assert "再読み込みに失敗しました" not in caplog.text
+
+
+_TOURNAMENT_SCENES = TournamentObsScenes("大会_試合中", "大会_試合間", ("大会 枠",))
+
+
+def _tournament_controller(monkeypatch, scene_list, enabled="true"):
+    monkeypatch.setenv("OBS_SCENE_SWITCHING_ENABLED", enabled)
+    fake_client = _FakeReqClient()
+    fake_client._scene_list = scene_list
+    monkeypatch.setattr(obs_control_module.obs, "ReqClient", lambda **kwargs: fake_client)
+    controller = ObsSceneController(
+        host="127.0.0.1", port=4455, password="", scene_in_match="InMatch", scene_between_matches="BetweenMatches"
+    )
+    return controller, fake_client
+
+
+def test_tournament_scenes_replace_the_usual_ones_until_cleared(monkeypatch):
+    """Issue #566: 大会用のシーンを使い始めた・やめた時点でも切り替わること。"""
+    controller, client = _tournament_controller(
+        monkeypatch, ["InMatch", "BetweenMatches", "大会_試合中", "大会_試合間"]
+    )
+    controller.use_tournament_scenes(_TOURNAMENT_SCENES, False)
+    controller.set_in_match(True)
+    controller.use_tournament_scenes(None, True)
+    controller.set_in_match(False)
+
+    assert client.scenes_set == ["大会_試合間", "大会_試合中", "InMatch", "BetweenMatches"]
+    assert client.refreshed_sources == [("大会 枠", "refreshnocache")]
+
+
+def test_missing_tournament_scene_keeps_the_usual_ones(monkeypatch, caplog):
+    controller, client = _tournament_controller(monkeypatch, ["InMatch", "BetweenMatches", "大会_試合中"])
+    with caplog.at_level("WARNING", logger="nss_tracker.obs_control"):
+        controller.use_tournament_scenes(_TOURNAMENT_SCENES, False)
+    controller.set_in_match(True)
+
+    assert "大会_試合間" in caplog.text
+    assert client.scenes_set == ["InMatch"]
+
+
+def test_tournament_scenes_do_not_switch_while_switching_is_disabled(monkeypatch):
+    controller, client = _tournament_controller(
+        monkeypatch, ["InMatch", "BetweenMatches", "大会_試合中", "大会_試合間"], enabled="false"
+    )
+    controller.use_tournament_scenes(_TOURNAMENT_SCENES, False)
+    assert client.scenes_set == []
+
+
+def test_tournament_scenes_are_ignored_when_not_connected(monkeypatch):
+    monkeypatch.setattr(obs_control_module.obs, "ReqClient", _RaisingReqClient)
+    controller = ObsSceneController(
+        host="127.0.0.1", port=4455, password="", scene_in_match="InMatch", scene_between_matches="BetweenMatches"
+    )
+    controller.use_tournament_scenes(_TOURNAMENT_SCENES, False)

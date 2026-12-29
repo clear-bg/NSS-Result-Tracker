@@ -21,8 +21,9 @@ from nss_tracker.players import PeakRank, PlayerInput
 from nss_tracker.private_room import TournamentSelection
 from nss_tracker.state.match_state import GoalEvent, LiveMatchView, MatchResult
 from nss_tracker.timeutil import JST
+from nss_tracker.tournament_scenes import TournamentSceneSync
 from nss_tracker.tournaments import core
-from nss_tracker.tournaments.zankyo_01 import rules, store
+from nss_tracker.tournaments.zankyo_01 import OBS_SCENES, rules, store
 from nss_tracker.web.server import create_app
 
 _BASE_TIME = datetime(2027, 1, 10, 21, 0, tzinfo=JST)
@@ -303,6 +304,60 @@ def test_player_names_are_not_sent_to_the_widget(room):
     assert not any(name in text for name in MINE + OPPONENT)
 
 
+def test_rounds_list_the_current_bout(room):
+    """Issue #566: 配信の枠に出す試合ごとの記録。計算に入れない試合・決着した前の対戦は出さない。"""
+    assert room.state()["rounds"] == []
+    first = room.save(1, 0, [_goal(1, "たろう", "mine")], (1, 0))
+    room.publish(2, 10, [_goal(1, "ミケ", "opponent")])
+    rounds = room.state()["rounds"]
+    assert [(r["number"], r["live"], r["score"]) for r in rounds] == [(1, False, [1, 0]), (2, True, None)]
+    assert rounds[-1]["hp"] == {side: room.state()["sides"][side]["hp"] for side in ("mine", "opponent")}
+    assert not any(name in room.client.get("/api/tournaments/zankyo_01/hp").text for name in MINE + OPPONENT)
+    live_match.clear()
+    room.post("settings", match_id=first, not_counted="on")
+    assert room.state()["rounds"] == []
+
+
+@pytest.mark.parametrize("view", ["match", "between"])
+def test_frame_pages_mark_the_game_area_only_for_checking(room, view):
+    page = f"/overlay/zankyo_01/{view}"
+    assert "ゲーム画面(" not in room.client.get(page).text
+    text = room.client.get(page + "?debug_bg=1").text
+    assert "ゲーム画面(" in text and "latest=1" in text
+
+
+def test_obs_scenes_follow_the_selected_room(room, monkeypatch):
+    """Issue #566: 残響の部屋を選んでいる間だけ専用のシーンにし、変わったときだけ切り替える。"""
+    calls = []
+
+    class _Controller:
+        def use_tournament_scenes(self, scenes, in_match):
+            calls.append((scenes, in_match))
+
+    sync, controller = TournamentSceneSync(), _Controller()
+    # 「新しい部屋」を選んだだけで、まだ部屋が無い
+    private_room.set_tournament_selection(TournamentSelection(room.tournament_id, "practice"))
+    sync.sync(room.conn, controller, False)
+    assert calls == []
+    private_room.bind_tournament_room(room.room_id)
+    sync.sync(room.conn, controller, False)
+    sync.sync(room.conn, controller, True)
+    assert calls == [(OBS_SCENES, False)]
+    monkeypatch.setattr("nss_tracker.config._current_room_type", "random")
+    sync.sync(room.conn, controller, True)
+    assert calls == [(OBS_SCENES, False), (None, True)]
+
+
+def test_obs_scenes_are_unchanged_for_a_tournament_without_its_own(room):
+    other = tournament_db.create_tournament(
+        room.conn,
+        "other_cup",
+        core.parse_tournament_input(name="別の大会", entry_format="team4", host_name="", memo="", days=()),
+    )
+    private_room.set_tournament_selection(TournamentSelection(other, "main", room.room_id))
+    TournamentSceneSync().sync(room.conn, None, False)  # controllerを呼べば失敗する
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -356,7 +411,12 @@ def test_run_saves_the_corrected_match_before_showing_the_next_one(room, monkeyp
 
     seen = {}
     monkeypatch.setattr(main, "_warmup_ocr_engines", lambda: None)
-    obs = type("Obs", (), {"set_in_match": lambda self, value: None})()
+    scenes = []
+    obs = type(
+        "Obs",
+        (),
+        {"set_in_match": lambda self, value: None, "use_tournament_scenes": lambda self, *args: scenes.append(args)},
+    )()
     recorders = [RankEntryClipRecorder(output_dir=tmp_path / name) for name in ("a", "b")]
     main.run(_ListReader([_BRIGHT_FRAME] * 3), _LiveMachine(), room.conn, room.session_id, obs, 10.0, *recorders)
 
@@ -364,3 +424,4 @@ def test_run_saves_the_corrected_match_before_showing_the_next_one(room, monkeyp
     assert (seen["state"]["match"], seen["state"]["live"]) == (2, True)
     assert seen["state"]["sides"]["mine"]["hp"] == 90
     assert live_match.get() is None  # 終了時に消す
+    assert [scene for scene, _ in scenes] == [OBS_SCENES]  # 選んでいる大会のシーンを1回だけ指定する
