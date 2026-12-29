@@ -16,13 +16,7 @@
   <div id="zk-body" data-base="/tournaments/zankyo_01/hp/{{ room_id }}" data-interval-ms="{{ interval_ms }}">
 {% include "_zankyo_body.html" %}
   </div>
-  <details class="zk-details">
-    <summary>主催者に確認する点({{ open_questions|length }}件、今は仮の解釈で計算)</summary>
-    <table class="zk-questions">
-      <thead><tr><th>確認する点</th><th>仮の解釈</th></tr></thead>
-      <tbody>{% for question, assumption in open_questions %}<tr><td>{{ question }}</td><td>{{ assumption }}</td></tr>{% endfor %}</tbody>
-    </table>
-  </details>
+{% include "_zankyo_questions.html" %}
 </div>
 <script src="{{ page_js }}"></script>
 </body>
