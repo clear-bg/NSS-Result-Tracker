@@ -32,7 +32,7 @@ from nss_tracker.database.db import (
 )
 from nss_tracker.database.room_members import MemberInput
 from nss_tracker.private_room import ArenaSelection, TournamentSelection
-from nss_tracker.state.match_state import MatchResult
+from nss_tracker.state.match_state import LiveMatchView, MatchResult
 from nss_tracker.timeutil import JST
 from nss_tracker.web.server import create_app
 
@@ -294,7 +294,7 @@ def test_arena_page_edits_room_draft_and_saves(client):
     room_id = _create_room(conn)
     assert f"/arena?room={room_id}" in test_client.get("/arena").text
 
-    draft = {"winner_1": "1", "winner_2": "2", "held_at": "2026-12-30T21:30", "memo": "途中"}
+    draft = {"manual_1": "1", "manual_2": "2", "held_at": "2026-12-30T21:30", "memo": "途中"}
     assert test_client.post(f"/arena/rooms/{room_id}/draft", data=draft).status_code == 200
     page = test_client.get(f"/arena?room={room_id}").text
     assert f'data-room="{room_id}"' in page
@@ -383,3 +383,137 @@ def test_order_page_hands_prediction_to_room_setup(client):
     assert "/private-rooms/new?p=" not in test_client.get("/arena/order", params=params).text
     private_room.set_room_selection(ArenaSelection())
     assert "/private-rooms/new?p=" in test_client.get("/arena/order", params=params).text
+
+
+# --- 勝利チームの自動入力(Issue #570) ------------------------------------------
+
+
+class _Machine:
+    """main._publish_live_match()に渡す、進行中の試合の内容だけを持つ代わり。"""
+
+    def __init__(self, view):
+        self._view = view
+
+    def live_view(self):
+        return self._view
+
+
+def _names(round_no, mine_blue=True):
+    blue = [_NAMES[slot] for slot in core.BLUE_SLOTS[round_no]]
+    orange = [name for name in _NAMES if name not in blue]
+    return (blue, orange) if mine_blue else (orange, blue)
+
+
+def _record_round(conn, session_id, round_no, result="win", *, mine_blue=True, interrupted=False, score=None):
+    """VS画面で8人とも読めた試合を、main.pyの保存処理で記録する。"""
+    mine, opponent = _names(round_no, mine_blue)
+    return main._record_match_result(
+        conn,
+        session_id,
+        MatchResult(
+            result=result,
+            rank_before=None,
+            rank_after=None,
+            league_changed=None,
+            detected_at=_BASE_TIME + timedelta(minutes=round_no * 5),
+            session_match_no=round_no,
+            vs_mine_names=mine,
+            vs_opponent_names=opponent,
+            interrupted=interrupted,
+            score=score,
+        ),
+    )
+
+
+def _publish_live(conn, round_no, score, *, mine_blue=True):
+    mine, opponent = _names(round_no, mine_blue)
+    main._publish_live_match(
+        conn, _Machine(LiveMatchView(round_no, _BASE_TIME + timedelta(hours=2), mine, opponent, [], score))
+    )
+
+
+def test_recorded_matches_fill_winners_and_manual_wins(client):
+    test_client, db_path = client
+    conn = connect(db_path)
+    session_id = create_session(conn)
+    room_id = _create_room(conn, session_id)
+    _record_round(conn, session_id, 1)
+    _record_round(conn, session_id, 2, mine_blue=False)
+    third = _record_round(conn, session_id, 3, "lose", interrupted=True, score=(1, 2))
+    _record_round(conn, session_id, 4, "draw", interrupted=True, score=(1, 1))
+    room = arena_room_db.fetch_room(conn, room_id)
+    assert room.winners[:5] == (core.BLUE, core.ORANGE, core.ORANGE, 0, 0)
+
+    data = test_client.get(f"/api/arena/rooms/{room_id}/auto").json()
+    assert [item["state"] for item in data["rounds"][:5]] == ["result", "result", "score", "check", None]
+    assert data["live"] is None
+
+    # 手で入れた値が優先で、自動の値はDBに書かない
+    test_client.post(f"/arena/rooms/{room_id}/draft", data={"manual_1": "2", "manual_4": "1"})
+    room = arena_room_db.fetch_room(conn, room_id)
+    assert room.winners[:4] == (core.ORANGE, core.ORANGE, core.ORANGE, core.BLUE)
+    assert conn.execute("SELECT COUNT(*) FROM arena_room_rounds").fetchone()[0] == 2
+    # 手の入力を消すと自動の値に戻り、試合の勝敗を直すと自動の値も直る
+    test_client.post(f"/arena/rooms/{room_id}/draft", data={})
+    update_match_fields(conn, third, result="win")
+    assert arena_room_db.fetch_room(conn, room_id).winners[:4] == (core.BLUE, core.ORANGE, core.BLUE, 0)
+    conn.close()
+
+
+def test_auto_filled_session_is_saved_only_by_hand(client):
+    test_client, db_path = client
+    conn = connect(db_path)
+    session_id = create_session(conn)
+    room_id = _create_room(conn, session_id)
+    for round_no in range(1, 15):
+        _record_round(conn, session_id, round_no)
+    room = arena_room_db.fetch_room(conn, room_id)
+    assert list(room.winners) == _ALL_BLUE and room.session_id is None
+    assert arena_db.fetch_sessions(conn) == []
+    form = {f"winner_{r}": "1" for r in range(1, 15)}
+    form.update({f"manual_{r}": "" for r in range(1, 15)}, winner_2="2", manual_2="2")
+    form.update({"room_id": str(room_id), "held_at": "2026-12-30T21:30", "season_id": "1", "memo": ""})
+    assert test_client.post("/arena", data=form).status_code == 303
+    (session,) = arena_db.fetch_sessions(conn)
+    assert list(session.winners) == [core.BLUE, core.ORANGE] + [core.BLUE] * 12
+    # 手で入れたものとして残るのは2ラウンド目だけ
+    rows = conn.execute("SELECT round_no, winning_team FROM arena_room_rounds").fetchall()
+    assert [tuple(row) for row in rows] == [(2, core.ORANGE)]
+    conn.close()
+
+
+def test_last_round_can_be_confirmed_from_live_score(client):
+    test_client, db_path = client
+    conn = connect(db_path)
+    session_id = create_session(conn)
+    room_id = _create_room(conn, session_id)
+    for round_no in range(1, 13):
+        _record_round(conn, session_id, round_no)
+    url = f"/api/arena/rooms/{room_id}/auto"
+    # 途中のラウンドは、次のVS画面で記録されるため確定のボタンを出さない
+    _publish_live(conn, 13, (1, 0))
+    assert test_client.get(url).json()["live"] == {
+        "text": "記録前の試合: R13 青1-0オレンジ(青がリード)", "round": 13, "winner": 0
+    }
+    _record_round(conn, session_id, 13)
+    _publish_live(conn, 14, (2, 1), mine_blue=False)
+    assert test_client.get(url).json()["live"] == {
+        "text": "記録前の試合: R14 青1-2オレンジ(オレンジがリード)", "round": 14, "winner": core.ORANGE
+    }
+    # 進行中の試合は表には入れない
+    assert arena_room_db.fetch_room(conn, room_id).winners[13] == 0
+    private_room.set_room_selection(None)
+    _publish_live(conn, 14, (2, 1))
+    assert test_client.get(url).json()["live"] is None
+    conn.close()
+
+
+def test_recorded_last_round_ends_arena_even_if_some_are_missing():
+    conn = connect(":memory:")
+    session_id = create_session(conn)
+    room_id = _create_room(conn, session_id)
+    for round_no in [r for r in range(1, 14) if r != 5]:
+        _record_round(conn, session_id, round_no)
+    assert not arena_room_db.fetch_room(conn, room_id).is_finished
+    _record_round(conn, session_id, 14)
+    assert arena_room_db.fetch_room(conn, room_id).is_finished
