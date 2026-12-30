@@ -1,4 +1,4 @@
-"""Issue #571: アリーナの配信画面の枠(自分の勝敗と何試合目か)と、専用のOBSシーンのテスト。
+"""Issue #571/#578: アリーナの配信画面の枠(自分の勝敗・何試合目か・8人の順位)と、専用のOBSシーンのテスト。
 
 プレイヤー名はすべて架空のもの。
 """
@@ -23,6 +23,7 @@ from nss_tracker.database import arena_rooms as arena_room_db
 from nss_tracker.database.db import connect, create_session
 from nss_tracker.private_room import ArenaSelection
 from nss_tracker.room_scenes import ARENA_OBS_SCENES, RoomSceneSync
+from nss_tracker.web import arena_overlay_pages
 
 _EMPTY = [0] * core.TOTAL_ROUNDS
 
@@ -66,6 +67,33 @@ def test_current_round_follows_the_live_match_and_manual_input():
     assert own_record(winners, winners, 0, None, 0).current == 3
 
 
+def test_standings_are_ranked_without_names():
+    winners = _winners(core.BLUE, core.ORANGE, core.BLUE)
+    wins = core.count_wins(winners)
+    for slot in range(core.SLOT_COUNT):
+        record = own_record(winners, _EMPTY, 3, None, slot)
+        assert [row.wins for row in record.standings] == sorted(wins, reverse=True)
+        assert (record.rank, record.wins) == (core.rank_by_wins(wins)[slot], wins[slot])
+        # 自分は1人だけで、同じ順位の中では一番上に出す
+        own_index = [row.is_own for row in record.standings].index(True)
+        assert [row.is_own for row in record.standings].count(True) == 1
+        assert own_index == [row.rank for row in record.standings].index(record.rank)
+
+
+def test_standings_agree_with_own_wins_while_a_round_is_redone():
+    winners = _winners(core.BLUE, core.BLUE)
+    redo = own_record(winners, _EMPTY, 2, 2, 0)  # スロット0は常に青なので、2勝のうち1つを数えない
+    assert (redo.wins, redo.standings[0].wins, redo.standings[0].is_own) == (1, 1, True)
+
+
+def test_standings_are_empty_before_the_first_result_and_unmarked_without_own_player():
+    before = own_record(_EMPTY, _EMPTY, 0, 1, 0)
+    assert (before.standings, before.rank) == ((), None)
+    nobody = own_record(_winners(core.BLUE), _EMPTY, 1, None, None)
+    assert nobody.rank is None and not any(row.is_own for row in nobody.standings)
+    assert [row.wins for row in nobody.standings] == [1] * 4 + [0] * 4
+
+
 def test_unknown_results_are_not_counted_and_the_arena_ends():
     winners = [core.BLUE] * core.TOTAL_ROUNDS
     winners[4] = 0
@@ -80,7 +108,7 @@ def _overlay_state(test_client, query=""):
     return test_client.get("/api/arena/overlay" + query).json()["state"]
 
 
-def test_overlay_shows_only_own_record_of_the_selected_room(client):  # noqa: F811
+def test_overlay_shows_the_selected_room_without_names(client):  # noqa: F811
     test_client, db_path = client
     conn = connect(db_path)
     session_id = create_session(conn)
@@ -96,6 +124,9 @@ def test_overlay_shows_only_own_record_of_the_selected_room(client):  # noqa: F8
     state = _overlay_state(test_client)
     assert state["cells"][:3] == ["win", "current", "next"]
     assert (state["current"], state["wins"], state["losses"]) == (2, 1, 0)
+    assert state["rank"] == 1
+    assert state["standings"][0] == {"rank": 1, "wins": 1, "own": True}  # 名前は入れない
+    assert [row["rank"] for row in state["standings"]] == [1] * 4 + [5] * 4
 
     # 手で直すと配信画面にも反映される
     test_client.post(f"/arena/rooms/{room_id}/draft", data={"manual_1": str(core.ORANGE)})
@@ -110,6 +141,15 @@ def test_overlay_shows_only_own_record_of_the_selected_room(client):  # noqa: F8
     assert _overlay_state(test_client) is None
     assert _overlay_state(test_client, "?latest=1")["losses"] == 1
     conn.close()
+
+
+def test_logo_is_shown_only_when_the_local_file_exists(client, monkeypatch, tmp_path):  # noqa: F811
+    test_client, _ = client
+    logo = tmp_path / "arena_logo.png"
+    monkeypatch.setattr(arena_overlay_pages, "_LOGO_PATH", logo)
+    assert "af-logo" not in test_client.get("/overlay/arena").text
+    logo.write_bytes(b"")
+    assert "af-logo" in test_client.get("/overlay/arena").text
 
 
 def test_own_player_can_be_chosen_and_carries_over(client):  # noqa: F811
