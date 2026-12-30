@@ -46,16 +46,26 @@
     {{ arena_sheet(rows, rounds, true, room is not none) }}
     <datalist id="arena-player-names">{% for name in player_names %}<option value="{{ name }}"></option>{% endfor %}</datalist>
 
-    <div class="arena-rounds" id="arena-rounds">
+    <div class="arena-rounds{% if room %} arena-rounds-auto{% endif %}" id="arena-rounds">
       {% for round_no in rounds %}
-      <button type="button" class="arena-round-btn" data-round="{{ round_no }}" data-winner="{{ winners[loop.index0] }}" aria-label="{{ round_no }}ラウンド目の勝利チーム">
-        <span class="arena-round-btn-no">R{{ round_no }}</span><span class="arena-round-btn-team">-</span>
+      <button type="button" class="arena-round-btn" data-round="{{ round_no }}" data-manual="{{ manual_winners[loop.index0] }}" data-winner="{{ winners[loop.index0] }}" aria-label="{{ round_no }}ラウンド目の勝利チーム">
+        <span class="arena-round-btn-no">R{{ round_no }}</span><span class="arena-round-btn-team">-</span>{% if room %}<span class="arena-round-mark"></span>{% endif %}
       </button>
       <input type="hidden" name="winner_{{ round_no }}" value="{{ winners[loop.index0] }}">
+      <input type="hidden" name="manual_{{ round_no }}" value="{{ manual_winners[loop.index0] }}">
       {% endfor %}
       <button type="button" class="arena-reset" id="arena-reset">リセット</button>
     </div>
     <p class="arena-note" id="arena-unknown" hidden></p>
+    {% if room %}
+    {# Issue #570: 試合の記録からの自動入力。中身はarena.jsが出す #}
+    <div class="arena-auto">
+      <p class="arena-note">試合が記録されると、勝利チームが自動で入ります。ボタンを押して直した所は上書きされません(押して空欄に戻すと自動の値に戻ります)。</p>
+      <p class="arena-auto-live" id="arena-auto-live" hidden><span id="arena-auto-live-text"></span> <button type="button" class="arena-sub" id="arena-auto-confirm" hidden></button></p>
+      <ul class="arena-auto-notes" id="arena-auto-notes"></ul>
+    </div>
+    <script id="arena-auto-data" type="application/json">{{ auto | tojson }}</script>
+    {% endif %}
 
     <div class="arena-fields">
       <label class="arena-field">開催日時

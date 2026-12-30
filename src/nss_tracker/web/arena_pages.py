@@ -19,7 +19,11 @@ NSS-Order-Estimatorの「アリーナ集計」タブを移したもの。OBSに�
 Issue #569: アリーナの部屋(/adminでアリーナを選んで作った専用部屋)の途中のセッションは
 `/arena?room=N`で入力する。名前は部屋のメンバーの並び順で書き換えられず、勝利チーム・開催日時・
 メモは入力のたびにDBへ保存する(localStorageの下書きは使わない)。保存すると普通のセッションと
-同じく`arena_sessions`に入る。`/arena`だけで入力する従来の使い方は変えていない。
+同じく`arena_sessions`に入る。
+
+Issue #570: アリーナの部屋では、試合の記録から決まる勝利チームを自動で入れる
+(`database/arena_rooms.py`)。ページは`/api/arena/rooms/{id}/auto`を2秒ごとに読み、手で入れて
+いないラウンドだけを書き換える(名前・メモ等の入力途中には触らない)。`/arena`だけで入力する従来の使い方は変えていない。
 """
 
 import logging
@@ -34,7 +38,7 @@ from fastapi.templating import Jinja2Templates
 
 from nss_tracker import players as player_rules
 from nss_tracker import private_room
-from nss_tracker.arena import core
+from nss_tracker.arena import auto_fill, core
 from nss_tracker.arena.core import ArenaInputError
 from nss_tracker.database import arena as arena_db
 from nss_tracker.database import arena_rooms as arena_room_db
@@ -87,6 +91,28 @@ def _sheet_rows(names: list[str], winners: list[int]) -> list[dict]:
 def _room_label(room: arena_room_db.ArenaRoom) -> str:
     started = f"{room.created_at:%Y/%m/%d %H:%M} 開始"
     return f"{room.title}({started})" if room.title else started
+
+
+def _auto_payload(room: arena_room_db.ArenaRoom, live: Optional[auto_fill.LiveFill]) -> dict:
+    """自動入力の内容(ページの埋め込みと/api/arena/rooms/{id}/autoで共通、Issue #570)。"""
+    live_text = None
+    can_confirm = False
+    if live is not None:
+        if live.blue_score is None:
+            score = "スコアはまだ分かりません"
+        else:
+            leader = {core.BLUE: "青がリード", core.ORANGE: "オレンジがリード"}.get(live.winner, "同点")
+            score = f"青{live.blue_score}-{live.orange_score}オレンジ({leader})"
+        live_text = f"記録前の試合: R{live.round_no} {score}"
+        # 最後のラウンドを途中で切り上げると、次のVS画面が来るまで記録されないため、ここで確定できるようにする
+        can_confirm = live.round_no == core.TOTAL_ROUNDS and live.winner != 0
+    return {
+        "rounds": [{"winner": fill.winner, "state": fill.state, "note": fill.note} for fill in room.auto.rounds],
+        "notices": list(room.auto.notices),
+        "live": {"text": live_text, "round": live.round_no, "winner": live.winner if can_confirm else 0}
+        if live is not None
+        else None,
+    }
 
 
 def _parse_held_at(text: str) -> datetime:
@@ -150,6 +176,7 @@ def register_routes(
         conn = connect(db_path)
         try:
             unfinished = arena_room_db.fetch_unfinished_rooms(conn)
+            auto = _auto_payload(room, arena_room_db.fetch_live_fill(conn, room.room_id)) if room else None
             room_names = (
                 [member.player_name for member in room_member_db.fetch_room_members(conn, room.room_id)] if room else []
             )
@@ -176,6 +203,7 @@ def register_routes(
             form = {
                 "names": room_names,
                 "winners": list(room.winners),
+                "manual": list(room.manual_winners),
                 "held_at": room.held_at.strftime(_HELD_AT_FORMAT),
                 "season_id": active.id if active else None,
                 "memo": room.memo,
@@ -205,6 +233,9 @@ def register_routes(
             **assets(),
             "rows": _sheet_rows(form["names"], form["winners"]),
             "winners": form["winners"],
+            # 手で入れた勝利チーム。部屋を使わない入力ではすべて手で入れたもの(Issue #570)
+            "manual_winners": form.get("manual", form["winners"]),
+            "auto": auto,
             "form": form,
             "from_server": from_server,
             "room": {"id": room.room_id, "label": _room_label(room)} if room else None,
@@ -282,9 +313,16 @@ def register_routes(
         memo = str(data.get("memo", ""))
         room_text = str(data.get("room_id", "")).strip()
         room = room_or_404(int(room_text)) if room_text.isdigit() else None
+        # 手で入れた勝利チーム(Issue #570)。部屋を使わない入力では送られてきた値すべて
+        manual = (
+            _parse_winners([str(data.get(f"manual_{round_no}", "")) for round_no in _ROUNDS])
+            if room is not None and "manual_1" in data
+            else winners
+        )
         form = {
             "names": names,
             "winners": winners,
+            "manual": manual,
             "held_at": held_at_text,
             "season_id": int(season_text) if season_text.isdigit() else None,
             "memo": memo,
@@ -300,7 +338,7 @@ def register_routes(
                 if room is not None:
                     # Issue #569: 参加者は送られてきた名前ではなく、部屋のメンバーから決める
                     session_id = arena_room_db.save_as_session(
-                        conn, room.room_id, form["season_id"], held_at, winners, memo
+                        conn, room.room_id, form["season_id"], held_at, winners, memo, manual
                     )
                 else:
                     player_ids = _resolve_players(conn, names)
@@ -316,7 +354,10 @@ def register_routes(
 
     @app.post("/arena/rooms/{room_id}/draft")
     async def arena_room_draft(request: Request, room_id: int):
-        """アリーナの部屋の途中の内容を保存する(Issue #569、入力のたびにarena.jsが送る)。"""
+        """アリーナの部屋の途中の内容を保存する(Issue #569、入力のたびにarena.jsが送る)。
+
+        勝利チームは手で入れたものだけを受け取る(Issue #570)。
+        """
         data = await request.form()
         room_or_404(room_id)
         conn = connect(db_path)
@@ -325,7 +366,7 @@ def register_routes(
             arena_room_db.save_draft(
                 conn,
                 room_id,
-                _parse_winners([str(data.get(f"winner_{round_no}", "")) for round_no in _ROUNDS]),
+                _parse_winners([str(data.get(f"manual_{round_no}", "")) for round_no in _ROUNDS]),
                 _parse_held_at(held_at_text) if held_at_text else None,
                 str(data.get("memo", "")),
             )
@@ -334,6 +375,16 @@ def register_routes(
         finally:
             conn.close()
         return {"status": "ok"}
+
+    @app.get("/api/arena/rooms/{room_id}/auto")
+    def arena_room_auto(room_id: int):
+        """試合の記録から決まる勝利チーム(Issue #570、arena.jsが2秒ごとに読む)。"""
+        arena_room = room_or_404(room_id)
+        conn = connect(db_path)
+        try:
+            return _auto_payload(arena_room, arena_room_db.fetch_live_fill(conn, room_id))
+        finally:
+            conn.close()
 
     @app.post("/arena/rooms/{room_id}/discard")
     def arena_room_discard(room_id: int):
