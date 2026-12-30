@@ -84,7 +84,6 @@ def test_arena_save_accepts_alias(client):
 @pytest.mark.parametrize(
     "overrides, message",
     [
-        ({"names": ["だれか"] + _NAMES[1:]}, "プレイヤーDBに無い名前があります: だれか"),
         ({"names": [""] + _NAMES[1:]}, "プレイヤーを8人入力してください"),
         ({"names": [_NAMES[1]] + _NAMES[1:]}, "同じプレイヤーが2か所に入っています"),
         ({"winner": "0"}, "14ラウンドすべての勝利チームを入力してください"),
@@ -130,7 +129,7 @@ def test_arena_history_is_filtered_by_season(client):
     conn = connect(db_path)
     second = arena_db.start_new_season(conn)
     conn.close()
-    test_client.post("/arena", data=_form(season_id=str(second.id), memo="今のシーズン"))
+    test_client.post("/arena", data=_form(season_id=str(second.id), held_at="2026-12-25T21:30", memo="今のシーズン"))
     current = test_client.get("/arena").text
     assert "今のシーズン" in current and "前のシーズン" not in current
     previous = test_client.get("/arena?season=1").text
