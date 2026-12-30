@@ -1467,6 +1467,7 @@ _OVERLAY_WIDGET_LABELS = {
     "/overlay/vs-rank-comparison": "対戦相手ランク比較",
     "/overlay/rank-delta-distribution": "ランク増減分布",
     "/overlay/dive-time": "次に潜る時間",
+    "/overlay/clock": "時計",
     "/overlay/arena": "アリーナ 配信の枠",
 }
 
@@ -3816,6 +3817,16 @@ def create_app(db_path: Path) -> FastAPI:
             "debug_bg_style": _overlay_debug_bg_style(request),
         }
         return _TEMPLATES.TemplateResponse(request, "overlay_dive_time.html", context)
+
+    # Issue #584: 普段の配信画面の時計。以前はリポジトリの外のHTMLをOBSが直接開いていた
+    @app.get("/overlay/clock")
+    def overlay_clock(request: Request):
+        context = {
+            "css_version": _static_asset_version("overlay_clock.css"),
+            "js_version": _static_asset_version("overlay_clock.js"),
+            "debug_bg_style": _overlay_debug_bg_style(request),
+        }
+        return _TEMPLATES.TemplateResponse(request, "overlay_clock.html", context)
 
     # Issue #257: 全overlayルートの登録が終わった時点で1回だけ組み立てる
     # (リクエストのたびに再計算する必要は無く、ラベル追記漏れがあれば

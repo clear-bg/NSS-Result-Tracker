@@ -1,0 +1,37 @@
+/* 普段の配信画面の時計(/overlay/clock、Issue #584)。
+   以前OBSが直接開いていたmc-clockの時計(秒を足したもの)と同じ見た目にしている。
+   寸法・id・クラス名は元のまま(OBSの「時計」のカスタムCSSが同じ名前を指しているため)。
+   元: mc-clock (MIT License) https://mooncape.net/
+   ライセンス文: static/mc-clock-LICENSE.txt */
+* { margin: 0; padding: 0; }
+
+body {
+    overflow: hidden;
+    background: transparent;
+    color: #fff;
+    text-align: center;
+    font-family: "Roboto", sans-serif;
+}
+
+/* ブラウザソース(240x135)より少し大きく、はみ出した分は切れる(元と同じ) */
+.nowtime {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 220px;
+    padding: 10px 30px 20px 10px;
+    border-radius: 0 0 10px 10px;
+    white-space: nowrap;
+    background: #000;
+}
+
+#time {
+    border-bottom: solid 2px #fff;
+    font-size: 60px;
+    line-height: 1em;
+    letter-spacing: 3px;
+}
+
+#colon { vertical-align: 7%; }
+#sec { font-size: 30px; letter-spacing: 2px; }
+#date { font-size: 30px; line-height: 1.5em; letter-spacing: 3px; }
