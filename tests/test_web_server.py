@@ -2441,6 +2441,7 @@ def test_overlay_rank_graph_page_uses_shorter_refresh_interval(tmp_path: Path, m
         "/overlay/vs-rank-comparison",
         "/overlay/rank-delta-distribution",
         "/overlay/dive-time",
+        "/overlay/clock",
     ],
 )
 def test_overlay_pages_have_no_debug_bg_style_by_default(tmp_path: Path, path: str, monkeypatch):
@@ -2469,6 +2470,7 @@ def test_overlay_pages_have_no_debug_bg_style_by_default(tmp_path: Path, path: s
         "/overlay/vs-rank-comparison",
         "/overlay/rank-delta-distribution",
         "/overlay/dive-time",
+        "/overlay/clock",
     ],
 )
 def test_overlay_pages_apply_debug_bg_style_when_query_param_present(tmp_path: Path, path: str, monkeypatch):
@@ -2487,6 +2489,21 @@ def test_overlay_pages_apply_debug_bg_style_when_query_param_present(tmp_path: P
 
     assert '<body style="background: #000;">' in response.text
     assert _VS_RANK_COMPARISON_REFRESH_INTERVAL_MS < _OVERLAY_REFRESH_INTERVAL_MS
+
+
+def test_overlay_clock_runs_without_external_script_or_refresh(tmp_path: Path):
+    """Issue #584: 時計はページの中だけで動く(外部のスクリプト・bodyの差し替えに頼らない)。"""
+    client = TestClient(create_app(tmp_path / "test.db"))
+
+    response = client.get("/overlay/clock")
+
+    assert response.status_code == 200
+    scripts = re.findall(r'<script src="([^"?]+)', response.text)
+    assert scripts == ["/static/overlay_clock.js"]
+    stylesheets = re.findall(r'href="(/static/[^"?]+)', response.text)
+    assert stylesheets == ["/static/overlay_clock.css"]
+    for path in scripts + stylesheets:
+        assert client.get(path).status_code == 200
 
 
 def test_index_page_does_not_include_refresh_script(tmp_path: Path):

@@ -1,0 +1,19 @@
+{# 普段の配信画面の時計(Issue #584)。OBSのブラウザソースは240x135。
+   時刻はページの中だけで動くため、overlay-refresh.js(bodyの差し替え)は使わない #}
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>時計</title>
+<link rel="preconnect" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/overlay_clock.css?v={{ css_version }}">
+</head>
+<body{{ debug_bg_style | safe }}>
+<div class="nowtime">
+<div id="time"><span id="hour"></span><span id="colon">:</span><span id="minute"></span><span id="sec"></span></div>
+<div id="date"></div>
+</div>
+<script src="/static/overlay_clock.js?v={{ js_version }}"></script>
+</body>
+</html>
