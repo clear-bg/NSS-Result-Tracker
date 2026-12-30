@@ -61,6 +61,13 @@
 </section>
 {% if unranked %}<p class="zk-warning">最高ランクが未登録の人がいます: {{ unranked|join("、") }}(この人の得点はダメージ0のまま。<a href="/players">プレイヤー</a>で登録すると計算し直します)</p>{% endif %}
 
+{% if practice %}
+<form class="zk-practice" data-action="practice" data-done="{{ '配信画面を練習中の表示に戻しました。' if practice.ended else '配信画面に全試合の結果を出しました。' }}">
+  <input type="hidden" name="ended" value="{{ '' if practice.ended else '1' }}">
+  <button type="submit" class="zk-secondary"{% if not practice.ended and (state.live or not practice.matches) %} disabled{% endif %}>{{ "練習に戻る" if practice.ended else "練習を終わる" }}</button>
+  <span class="zk-muted">{% if practice.ended %}配信画面に全{{ practice.matches|length }}試合の結果を出しています。次の試合が始まると自動で戻ります。{% elif state.live %}試合が終わると押せます。{% else %}押すと、配信画面のゲームの場所に全試合の結果を出します。{% endif %}</span>
+</form>
+{% endif %}
 <section class="zk-section">
   <h2>次の試合の入力 <span class="pr-heading-sub">{{ upcoming.number }}試合目{% if upcoming.sudden_death %}(サドンデス){% endif %}</span></h2>
   <form class="zk-form zk-settings-form" data-action="settings">

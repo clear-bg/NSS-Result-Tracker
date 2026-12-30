@@ -6,13 +6,15 @@
 - `/overlay/zankyo_01/hp`: OBSのブラウザソース用のHP表示。/adminでこの大会の部屋を選んでいる間
   だけ出す(選んでいなければ何も出さない)。`?debug_bg=1`のときは最新の部屋を出す。
   得点者の名前は配信画面に出さない
-- `/overlay/zankyo_01/match`・`/overlay/zankyo_01/between`: 配信画面の枠(1920x1080、Issue #566)。
-  OBSではゲーム画面の下に敷く。HPの表示は`/overlay/zankyo_01/hp`と同じもの(_zankyo_hp_widget.html・
-  overlay_zankyo_hp.js)で、時計・対戦の記録・波紋の動きだけをoverlay_zankyo_frame.jsが足す。
-  ゲームを置く位置はGAME_AREASで、OBS側のゲーム画面の位置・大きさと揃える
+- `/overlay/zankyo_01/frame`: 配信画面の枠(1920x1080、Issue #566/#582)。選んでいる部屋の区分で
+  練習用(通算の試合数・勝敗・ダメージの累計、practice.py)と本番用(HP・アイテム・5試合の記録)を
+  切り替える。OBSではゲーム画面の**上**に重ねる。ゲームの場所(GAME_AREA。OBS側と揃える)は透明で、
+  「練習を終わる」を押した後だけ、そこに全試合の表を出す
+- 人ごとの内訳(プレイヤーの名前)は練習の部屋のときだけ、枠のJSONに入れる
+- ロゴ・アイテムの画像(static/local/)は手元だけに置き、gitで管理しない。無ければ文字か空白になる
 
 試合中もゴールを検知するたびに変わるよう、ページは中身(`.../hp/{部屋ID}/body`)を、ウィジェットは
-JSON(`/api/tournaments/zankyo_01/hp`)を短い間隔で読み直す。他のウィジェットのように`<body>`を
+JSON(`/api/tournaments/zankyo_01/hp`・`/frame`)を短い間隔で読み直す。他のウィジェットのように`<body>`を
 丸ごと差し替えると、HPバーが動く演出にならないため、専用のJSで値だけを書き換える。
 
 入力・修正はすべてfetchで送り、JSONで結果を返す。HPは保存せず、読むたびに部屋の試合から
@@ -34,7 +36,7 @@ from nss_tracker.database import db
 from nss_tracker.database import goal_sides as goal_side_db
 from nss_tracker.database.goal_sides import GoalChoice, parse_choice
 from nss_tracker.timeutil import now_jst
-from nss_tracker.tournaments.zankyo_01 import rules, store
+from nss_tracker.tournaments.zankyo_01 import practice, rules, store
 from nss_tracker.tournaments.zankyo_01.rules import SIDES
 from nss_tracker.tournaments.zankyo_01.store import MatchSettings, SettingsTarget
 
@@ -48,12 +50,18 @@ SIDE_LABELS = {"mine": "自チーム", "opponent": "相手"}
 OVERLAY_INTERVAL_MS = 500
 PAGE_INTERVAL_MS = 1000
 
-# 配信の枠ごとの、ゲーム画面を置く位置(左, 上, 幅, 高さ)
-GAME_AREAS = {"match": (240, 135, 1680, 945), "between": (40, 150, 1120, 630)}
+# 配信の枠の、ゲーム画面の場所(左, 上, 幅, 高さ)。アリーナの枠(GAME_AREA)と同じ
+GAME_AREA = (0, 0, 1632, 918)
 
 
 def _asset_url(filename: str) -> str:
     return f"{_STATIC_PATH}/{filename}?v={int((_DIR / 'static' / filename).stat().st_mtime)}"
+
+
+def _local_image_url(filename: str) -> Optional[str]:
+    """手元だけに置く画像のURL。無ければNone。"""
+    name = f"local/{filename}"
+    return _asset_url(name) if (_DIR / "static" / name).is_file() else None
 
 
 # ---------------------------------------------------------------------------
@@ -67,6 +75,30 @@ def hp_state(conn: sqlite3.Connection, room_id: int, room_team_colors) -> Option
     if data is None:
         return None
     return _hp_state(conn, data, store.calc_room(data), room_team_colors)
+
+
+def frame_state(conn: sqlite3.Connection, room_id: int, room_team_colors) -> Optional[dict]:
+    """配信の枠に出す内容(JSON)。本番は得点者の名前を入れない。"""
+    data = store.load_room(conn, room_id)
+    if data is None:
+        return None
+    bouts = store.calc_room(data)
+    state = _hp_state(conn, data, bouts, room_team_colors)
+    if data.kind == practice.KIND:
+        return {**state, "kind": data.kind, "practice": practice.summary(data)}
+    used = _used_items(bouts[-1] if bouts else None, state["match"] if state["live"] else None)
+    return {**state, "kind": data.kind, "rounds": _round_rows(data, bouts[-1] if bouts else None), "used": used}
+
+
+def _used_items(bout: Optional[rules.BoutCalc], live_number: Optional[int]) -> dict[str, Optional[str]]:
+    """陣営ごとの、今の対戦の終わった試合で使ったアイテム。部屋が落ちて復活したものは入らない。"""
+    used: dict[str, Optional[str]] = {side: None for side in SIDES}
+    if bout is not None:
+        for side in SIDES:
+            for item, number in bout.items_used[side].items():
+                if number != live_number:
+                    used[side] = item
+    return used
 
 
 def _hp_state(conn: sqlite3.Connection, data: store.RoomData, bouts: list[rules.BoutCalc], room_team_colors) -> dict:
@@ -105,7 +137,6 @@ def _hp_state(conn: sqlite3.Connection, data: store.RoomData, bouts: list[rules.
             }
             for side in SIDES
         },
-        "rounds": _round_rows(data, bout),
     }
 
 
@@ -123,8 +154,9 @@ def _round_rows(data: store.RoomData, bout: Optional[rules.BoutCalc]) -> list[di
             {
                 "number": calc.number,
                 "live": view.live,
-                "score": list(view.score) if view.score else None,
-                "items": {side: rules.ITEMS.get(view.settings.items[side]) for side in SIDES},
+                "score": practice.match_score(view),
+                "sudden_death": calc.sudden_death,
+                "items": dict(view.settings.items),
                 "hp": dict(calc.hp_after),
             }
         )
@@ -295,6 +327,7 @@ def _page_body_context(conn: sqlite3.Connection, room_id: int, room_team_colors)
         "room_id": room_id,
         "state": _hp_state(conn, data, bouts, room_team_colors),
         "bouts": _match_rows(data, bouts),
+        "practice": practice.summary(data) if data.kind == practice.KIND else None,
         "choice_groups": _choice_options(data),
         "upcoming": _upcoming_form(data, bouts),
         "items": rules.ITEMS,
@@ -521,18 +554,27 @@ def register_routes(app: FastAPI, context) -> None:
         form = await request.form()
         return handle(room_id, lambda conn, data: _add_goal(conn, data, form))
 
+    @app.post("/tournaments/zankyo_01/hp/{room_id}/practice")
+    async def zankyo_end_practice(request: Request, room_id: int):
+        ended = (await request.form()).get("ended") == "1"
+        return handle(room_id, lambda conn, data: practice.set_ended(data, ended))
+
     # --- OBSウィジェット -------------------------------------------------------
 
-    @app.get("/api/tournaments/zankyo_01/hp")
-    def zankyo_hp_api(latest: Optional[int] = None):
+    def overlay_state(latest: Optional[int], build) -> dict:
+        """選んでいる部屋(latestなら、選んでいなければ最新の部屋)の内容。出す部屋が無ければNone。"""
         conn = connect(db_path)
         try:
             room_id = store.selected_room_id(conn)
             if room_id is None and latest:
                 room_id = store.latest_room_id(conn)
-            return {"state": hp_state(conn, room_id, context.room_team_colors) if room_id is not None else None}
+            return {"state": build(conn, room_id, context.room_team_colors) if room_id is not None else None}
         finally:
             conn.close()
+
+    @app.get("/api/tournaments/zankyo_01/hp")
+    def zankyo_hp_api(latest: Optional[int] = None):
+        return overlay_state(latest, hp_state)
 
     @app.get("/overlay/zankyo_01/hp")
     def zankyo_hp_overlay(request: Request):
@@ -549,29 +591,31 @@ def register_routes(app: FastAPI, context) -> None:
             },
         )
 
-    def frame(request: Request, view: str):
-        debug_style = context.overlay_debug_bg_style(request)
+    @app.get("/api/tournaments/zankyo_01/frame")
+    def zankyo_frame_api(latest: Optional[int] = None):
+        return overlay_state(latest, frame_state)
+
+    @app.get("/overlay/zankyo_01/frame")
+    def zankyo_frame(request: Request):
+        debug = bool(context.overlay_debug_bg_style(request))
         return _TEMPLATES.TemplateResponse(
             request,
             "overlay_zankyo_frame.html",
             {
-                "view": view,
-                "debug": bool(debug_style),
-                "game": dict(zip(("left", "top", "width", "height"), GAME_AREAS[view])),
-                "api_url": "/api/tournaments/zankyo_01/hp" + ("?latest=1" if debug_style else ""),
-                "interval_ms": OVERLAY_INTERVAL_MS,
-                "max_matches": rules.MAX_MATCHES,
-                "hp_css": _asset_url("overlay_zankyo_hp.css"),
-                "hp_js": _asset_url("overlay_zankyo_hp.js"),
+                "debug": debug,
+                "game": dict(zip(("left", "top", "width", "height"), GAME_AREA)),
+                "logo_url": _local_image_url("logo.jpg"),
+                "config": {
+                    "url": "/api/tournaments/zankyo_01/frame" + ("?latest=1" if debug else ""),
+                    "intervalMs": OVERLAY_INTERVAL_MS,
+                    "initialHp": rules.INITIAL_HP,
+                    "maxMatches": rules.MAX_MATCHES,
+                    "items": {
+                        item: {"label": label, "image": _local_image_url(f"{item}.jpg")}
+                        for item, label in rules.ITEMS.items()
+                    },
+                },
                 "frame_css": _asset_url("overlay_zankyo_frame.css"),
                 "frame_js": _asset_url("overlay_zankyo_frame.js"),
             },
         )
-
-    @app.get("/overlay/zankyo_01/match")
-    def zankyo_match_frame(request: Request):
-        return frame(request, "match")
-
-    @app.get("/overlay/zankyo_01/between")
-    def zankyo_between_frame(request: Request):
-        return frame(request, "between")

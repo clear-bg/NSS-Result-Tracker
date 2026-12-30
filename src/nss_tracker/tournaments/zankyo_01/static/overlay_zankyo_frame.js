@@ -1,134 +1,229 @@
-/* 残響の配信画面の枠(Issue #566)。時計・今の対戦の試合ごとの記録・波紋の動き。
-   HPの読み直しと表示はoverlay_zankyo_hp.jsが行い、結果を"zankyo-state"で受け取る。 */
+/* 残響の配信画面の枠(Issue #566、見た目はIssue #582)。時計と、/api/tournaments/zankyo_01/frameの
+   内容の表示。部屋の区分(state.kind)で練習用と本番用を切り替える。 */
 (function () {
-  var script = document.currentScript;
-  var view = script.dataset.view;
-  var maxMatches = Number(script.dataset.maxMatches);
-  var rounds = document.getElementById("zf-rounds");
-  var list = document.getElementById("zf-list");
-  var waves = document.getElementById("zf-waves");
-  var lastRounds = null;
-  var WAVE_COUNT = 3;
-  var WAVE_RADIUS = 2100;
-  var WAVE_INTERVAL_MS = 260;
+  var config = JSON.parse(document.getElementById("zf-config").textContent);
+  var byId = function (id) { return document.getElementById(id); };
+  var SIDES = ["mine", "opponent"];
+  var COLORS = { blue: "#0071dc", red: "#d22b2b" };
+  var DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  var COLUMNS = 10; // 練習の表の、1段に並べる試合数
+  var lastText = null;
 
-  function element(name, className, text) {
+  function element(name, className, content) {
     var node = document.createElement(name);
-    if (className) {
-      node.className = className;
-    }
-    if (text !== undefined) {
-      node.textContent = text;
-    }
+    if (className) node.className = className;
+    [].concat(content === undefined || content === null ? [] : content).forEach(function (child) {
+      node.append(child); // 文字はそのまま文字として入る(HTMLとして解釈しない)
+    });
     return node;
   }
 
-  function two(number) {
-    return String(number).padStart(2, "0");
+  /* 長い名前は横に縮めて収める。幅を測るため、画面に出してからfitAll()で縮める */
+  function fitted(text, width) {
+    var node = element("span", "zf-fit", text);
+    node.dataset.width = width;
+    return node;
   }
+  function fitAll() {
+    document.querySelectorAll(".zf-fit").forEach(function (node) {
+      node.style.transform = node.style.margin = "";
+      var max = Number(node.dataset.width);
+      var width = node.offsetWidth;
+      if (width > max) {
+        node.style.transform = "scaleX(" + max / width + ")";
+        node.style.margin = "0 " + (max - width) / 2 + "px";
+      }
+    });
+  }
+
+  function two(number) { return String(number).padStart(2, "0"); }
+  function pair(values) { return values ? values[0] + " - " + values[1] : "–"; }
 
   function tick() {
     var now = new Date();
-    document.getElementById("zf-time").textContent = two(now.getHours()) + ":" + two(now.getMinutes());
-    document.getElementById("zf-seconds").textContent = ":" + two(now.getSeconds());
-    var day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][now.getDay()];
-    document.getElementById("zf-date").textContent = two(now.getMonth() + 1) + "/" + two(now.getDate()) + " " + day;
+    byId("zf-time").textContent = two(now.getHours()) + ":" + two(now.getMinutes());
+    byId("zf-seconds").textContent = ":" + two(now.getSeconds());
+    byId("zf-date").textContent = two(now.getMonth() + 1) + "/" + two(now.getDate()) + " " + DAYS[now.getDay()];
     window.setTimeout(tick, 1000 - now.getMilliseconds());
   }
 
-  function scoreCell(name, round) {
-    if (!round) {
-      return element(name, "zf-empty", "–");
+  // --- 練習 -----------------------------------------------------------------
+
+  /* 試合番号・スコア・ダメージの3行。cellsは{number, match, now}の並び(試合の無い列はnull) */
+  function matchRows(cells) {
+    function row(title, numberRow, text) {
+      return element("tr", "", [element("th", "", title)].concat(cells.map(function (cell) {
+        if (!cell) return element("td", "zf-none");
+        var lost = cell.match && cell.match.result === "lose";
+        var className = cell.now ? "zf-now" : numberRow ? "zf-head" : lost ? "zf-lose" : "";
+        return element("td", className, numberRow ? cell.number : cell.match ? text(cell.match) : "");
+      })));
     }
-    if (round.live) {
-      return element(name, "zf-live", "試合中");
-    }
-    return element(name, "", round.score ? round.score[0] + " - " + round.score[1] : "–");
+    return [
+      row("試合", true),
+      row("スコア", false, function (match) { return pair(match.score); }),
+      row("ダメージ", false, function (match) { return pair(match.damage); })
+    ];
   }
 
-  function matchRow(number, round) {
-    var row = element("li");
-    row.appendChild(element("small", "", number + "試合目"));
-    row.appendChild(scoreCell("b", round));
-    if (round && !round.live) {
-      var hp = element("div", "zf-hp-row zf-number");
-      hp.appendChild(element("span", "zf-mine", round.hp.mine));
-      hp.appendChild(element("span", "zf-opponent", round.hp.opponent));
-      row.appendChild(hp);
+  function showRecent(practice) {
+    var first = Math.max(1, practice.current - COLUMNS + 1);
+    var cells = [];
+    for (var number = first; number < first + COLUMNS; number += 1) {
+      cells.push({ number: number, match: practice.matches[number - 1], now: number === practice.current });
     }
-    return row;
+    byId("zf-recent").replaceChildren.apply(byId("zf-recent"), matchRows(cells));
   }
 
-  function betweenRow(number, round) {
-    var row = element("tr");
-    row.appendChild(element("td", "", number + "試合目"));
-    row.appendChild(scoreCell("td", round));
-    var items = element("td");
-    ["mine", "opponent"].forEach(function (side) {
-      if (round && round.items[side]) {
-        items.appendChild(element("span", "zf-item zf-" + side, round.items[side]));
+  /* 全試合の表。10試合ごとに折り返し、段が増えたら行を低くして収める */
+  function showAll(practice) {
+    var blocks = Math.ceil(practice.matches.length / COLUMNS);
+    var height = Math.min(84, Math.floor((800 - blocks * 26) / blocks / 3));
+    var nodes = [element("div", "zf-all-title", "全" + practice.matches.length + "試合の結果")];
+    for (var block = 0; block < blocks; block += 1) {
+      var cells = [];
+      for (var i = block * COLUMNS; i < (block + 1) * COLUMNS; i += 1) {
+        cells.push(practice.matches[i] ? { number: i + 1, match: practice.matches[i] } : null);
       }
-    });
-    row.appendChild(items);
-    ["mine", "opponent"].forEach(function (side) {
-      row.appendChild(element("td", "zf-number zf-" + side, round && !round.live ? round.hp[side] : ""));
-    });
-    return row;
+      var table = element("table", "zf-table", matchRows(cells));
+      table.style.fontSize = Math.min(36, height - 6) + "px";
+      Array.from(table.rows).forEach(function (row) { row.style.height = height + "px"; });
+      nodes.push(table);
+    }
+    byId("zf-all").replaceChildren.apply(byId("zf-all"), nodes);
   }
 
-  function renderRounds(state) {
-    var key = JSON.stringify([state.bout, state.rounds]);
-    if (key === lastRounds) {
+  function showPractice(practice) {
+    var rowCount = 0;
+    SIDES.forEach(function (side) {
+      var damage = practice.damage[side];
+      var rows = damage.players.map(function (player) { return [player.name, player.damage]; });
+      rows.push([side === "mine" ? "相手のOG" : "自チームのOG", damage.own_goal]);
+      rowCount += rows.length;
+      byId("zf-damage-" + side).textContent = damage.total;
+      var table = byId("zf-players-" + side);
+      table.replaceChildren.apply(table, rows.map(function (row) {
+        return element("tr", "", [element("td", "", fitted(row[0], 160)), element("td", "", row[1])]);
+      }));
+    });
+    byId("zf-damages").classList.toggle("zf-many", rowCount > 10);
+    byId("zf-page").classList.toggle("zf-ended", practice.ended);
+    byId("zf-all").hidden = !practice.ended;
+    if (practice.ended) showAll(practice); else showRecent(practice);
+    byId("zf-count").textContent = practice.ended ? practice.matches.length : practice.current;
+    byId("zf-count-unit").textContent = practice.ended ? "試合" : "試合目";
+    ["win", "lose", "draw"].forEach(function (result) { byId("zf-" + result).textContent = practice.record[result]; });
+  }
+
+  // --- 本番 -----------------------------------------------------------------
+
+  /* アイテムの画像。手元に画像が無ければ名前を文字で出す */
+  function itemMark(item, small) {
+    var info = config.items[item];
+    if (!info.image) return element(small ? "small" : "span", "", info.label);
+    var image = element("img");
+    image.src = info.image;
+    image.alt = info.label;
+    return image;
+  }
+
+  function showRound(state) {
+    var round = byId("zf-round");
+    var sudden = state.sudden_death && !state.winner;
+    round.classList.toggle("zf-sudden", sudden);
+    if (state.winner) {
+      var name = element("span", "zf-" + state.winner, fitted(state.sides[state.winner].name, 272));
+      round.replaceChildren(
+        element("span", "zf-why", state.win_reason),
+        element("span", "zf-won", [name, element("br"), "の勝ち"])
+      );
       return;
     }
-    lastRounds = key;
-    document.getElementById("zf-bout").textContent = "第" + state.bout + "対戦";
-    list.textContent = "";
+    round.replaceChildren(element("b", "", state.match), " 試合目");
+    if (sudden) round.append(element("span", "zf-why", ["サドンデス", element("br"), "先に得点した方の勝ち"]));
+  }
+
+  function showRounds(state) {
+    var table = byId("zf-rounds");
     var byNumber = {};
-    var count = maxMatches;
-    state.rounds.forEach(function (round) {
-      byNumber[round.number] = round;
-      count = Math.max(count, round.number);
-    });
-    for (var number = 1; number <= count; number += 1) {
-      list.appendChild((view === "match" ? matchRow : betweenRow)(number, byNumber[number]));
+    state.rounds.forEach(function (round) { byNumber[round.number] = round; });
+    var last = Math.max(config.maxMatches, state.match);
+    var rows = [element("tr", "", [element("th"), element("th", "", "スコア"), element("th", "", "残りHP")])];
+    rows[0].lastChild.colSpan = 2;
+    // サドンデスは1試合だけの想定だが、さらに続いた場合は最後の6試合を出す
+    for (var number = Math.max(1, last - config.maxMatches); number <= last; number += 1) {
+      var round = byNumber[number];
+      var now = !state.winner && number === state.match;
+      var nowClass = now ? "zf-now" : "";
+      var cells = [
+        element("td", nowClass || "zf-head", number),
+        element("td", nowClass + (round && round.live ? " zf-small" : ""), round && (round.live ? "試合中" : pair(round.score)))
+      ];
+      if (number > config.maxMatches) {
+        cells.push(element("td", nowClass + " zf-small", "サドンデス"));
+        cells[2].colSpan = 2;
+      } else {
+        SIDES.forEach(function (side) {
+          var content = round ? [round.hp[side]] : [];
+          if (round && round.items[side]) content.push(itemMark(round.items[side], true));
+          cells.push(element("td", nowClass || "zf-" + side, content));
+        });
+      }
+      rows.push(element("tr", "", cells));
     }
+    table.classList.toggle("zf-six", last > config.maxMatches);
+    table.replaceChildren.apply(table, rows);
   }
 
-  function applyColors(state) {
-    // 自チームが赤の部屋では、記録の数字の色も入れ替える
-    var page = document.querySelector(".zf-page");
-    var colors = { blue: "#6db8f5", red: "#f58a8a" };
-    page.style.setProperty("--mine", colors[state.sides.mine.color]);
-    page.style.setProperty("--opponent", colors[state.sides.opponent.color]);
+  function showSide(state, side) {
+    var data = state.sides[side];
+    var node = byId("zf-side-" + side);
+    var used = state.used[side];
+    var slot = node.querySelector(".zf-slot");
+    var label = data.item || used ? config.items[data.item || used].label : "";
+    node.querySelector(".zf-name").replaceChildren(fitted(data.name, 416));
+    node.querySelector("b").textContent = data.hp;
+    var width = Math.min(100, data.hp / config.initialHp * 100) + "%";
+    node.querySelectorAll(".zf-hp i").forEach(function (bar) { bar.style.width = width; });
+    slot.className = "zf-slot" + (data.item ? " zf-using" : used ? " zf-used" : "");
+    slot.replaceChildren(label ? itemMark(data.item || used) : "アイテム\n使用前");
+    // 試合の合間に入れたアイテムは、次の試合で使うもの
+    node.querySelector(".zf-item").textContent =
+      data.item ? (state.live ? label + "を使用中" : "次の試合で" + label + "を使用") : used ? label + "を使用済み" : "";
   }
 
-  function ripple(color) {
-    for (var i = 0; i < WAVE_COUNT; i += 1) {
-      var circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-      circle.setAttribute("cx", waves.dataset.cx);
-      circle.setAttribute("cy", waves.dataset.cy);
-      circle.setAttribute("r", WAVE_RADIUS);
-      circle.setAttribute("class", "zf-wave zf-wave-" + color);
-      circle.style.animationDelay = i * WAVE_INTERVAL_MS + "ms";
-      circle.addEventListener("animationend", function (event) { event.target.remove(); });
-      waves.appendChild(circle);
+  // --- 読み直し ---------------------------------------------------------------
+
+  function show(state) {
+    byId("zf-practice").hidden = !(state && state.practice);
+    byId("zf-main").hidden = !state || Boolean(state.practice);
+    if (!state) return;
+    var style = byId("zf-page").style;
+    SIDES.forEach(function (side) { style.setProperty("--" + side, COLORS[state.sides[side].color]); });
+    if (state.practice) {
+      showPractice(state.practice);
+    } else {
+      showRound(state);
+      showRounds(state);
+      SIDES.forEach(function (side) { showSide(state, side); });
     }
+    fitAll();
   }
 
-  document.addEventListener("zankyo-state", function (event) {
-    var state = event.detail.state;
-    rounds.hidden = !state;
-    if (!state) {
-      return;
-    }
-    applyColors(state);
-    renderRounds(state);
-    if (view === "between" && !state.live && !state.winner) {
-      document.getElementById("zo-center").textContent = "次は\n" + (state.sudden_death ? "サドンデス" : state.match + "試合目");
-    }
-    event.detail.damaged.forEach(function (side) { ripple(state.sides[side].color); });
-  });
+  function refresh() {
+    fetch(config.url, { cache: "no-store" })
+      .then(function (response) { return response.ok ? response.text() : Promise.reject(response.status); })
+      .then(function (text) {
+        if (text === lastText) return;
+        show(JSON.parse(text).state);
+        lastText = text;
+      })
+      .catch(function () {}) // アプリを止めている間は最後の表示のままにする
+      .then(function () { window.setTimeout(refresh, config.intervalMs); });
+  }
 
   tick();
+  refresh();
+  // 文字の幅はフォントを読み込むと変わる
+  document.fonts.addEventListener("loadingdone", fitAll);
 })();

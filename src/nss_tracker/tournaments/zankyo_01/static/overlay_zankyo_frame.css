@@ -1,71 +1,139 @@
-/* 残響の配信画面の枠(Issue #566)。HPの表示の土台はoverlay_zankyo_hp.css */
+/* 残響の配信画面の枠(Issue #566、見た目はIssue #582)。寸法と色はモックアップでユーザーと決めた値。
+   配置・フォント・表・時計はアリーナの枠(overlay_arena.css)に揃える。
+   ゲームの場所(左上の1632x918、pages.pyのGAME_AREA)は透明にし、右の列と下の帯だけを白く塗る */
+@font-face {
+    font-family: "Inter";
+    font-weight: 100 900;
+    font-display: block;
+    src: url("/static/fonts/InterVariable.woff2") format("woff2");
+}
 .zf-page {
-    --ground: #0c1230;
-    --echo: #8fb4ff;
-    --mine: #6db8f5;
-    --opponent: #f58a8a;
+    /* 自チームが赤の部屋ではoverlay_zankyo_frame.jsが入れ替える */
+    --mine: #0071dc;
+    --opponent: #d22b2b;
     position: relative;
     width: 1920px;
     height: 1080px;
     overflow: hidden;
-    background: var(--ground);
-    font-family: "Zen Kaku Gothic New", sans-serif;
-    font-weight: 700;
+    color: #111;
+    font: 700 28px/1.3 "LINE Seed JP", "Yu Gothic UI", sans-serif;
+    text-shadow: none;
+    white-space: nowrap;
 }
-.zf-echo { position: absolute; inset: 0; width: 1920px; height: 1080px; }
-.zf-echo circle { fill: none; stroke: var(--echo); }
-
-/* HPが減ったときに「残響」の文字から広がる波紋 */
-.zf-echo .zf-wave { stroke-width: 7; opacity: 0; transform-box: fill-box; transform-origin: center; animation: zf-wave 2.4s cubic-bezier(0.2, 0.6, 0.4, 1) both; vector-effect: non-scaling-stroke; }
-.zf-echo .zf-wave-blue { stroke: #6db8f5; }
-.zf-echo .zf-wave-red { stroke: #ff8080; }
-@keyframes zf-wave {
-    0% { transform: scale(0.03); opacity: 0; }
-    8% { opacity: 1; }
-    70% { opacity: 0.55; }
-    100% { transform: scale(1); opacity: 0; }
-}
-
-.zf-clock { position: absolute; left: 0; top: 0; width: 240px; font: 700 28px "Roboto", sans-serif; text-align: center; font-variant-numeric: tabular-nums; }
-.zf-clock div { font-size: 60px; line-height: 78px; }
-.zf-clock small { font-size: 30px; }
-.zf-clock hr { margin: 4px 10px 6px; border: 0; border-top: 2px solid #fff; }
-
-.zf-name { position: absolute; font: 700 72px/1 "Shippori Mincho B1", serif; letter-spacing: 0.12em; text-indent: 0.12em; text-align: center; }
-.zf-game { position: absolute; outline: 3px solid var(--echo); background: #060918; display: grid; place-items: center; color: #ffffff80; }
-
-.zf-rounds h2 { margin: 0; color: #c4d2f2; }
-.zf-rounds ol { margin: 0; padding: 0; list-style: none; }
+.zf-page * { box-sizing: border-box; min-width: 0; }
+.zf-page [hidden] { display: none; }
+.zf-page > *,
+#zf-practice > *,
+#zf-main > * { position: absolute; }
+#zf-practice,
+#zf-main { left: 0; top: 0; }
+.zf-page b { font-family: "Russo One", "LINE Seed JP", sans-serif; font-weight: 400; }
 .zf-mine { color: var(--mine); }
 .zf-opponent { color: var(--opponent); }
-.zf-number { font-family: "Roboto", sans-serif; font-variant-numeric: tabular-nums; }
-.zf-live { color: #a9c6ff; }
-.zf-empty { color: #ffffff59; }
+/* 長い名前を横に縮めたもの(縮める割合はJSが決める) */
+.zf-fit { display: inline-block; }
 
-/* 試合中: 上の帯にHP、左の欄に試合ごとの記録 */
-.zf-match .zf-hp { position: absolute; left: 290px; top: 2px; }
-.zf-match .zo-widget { width: 1580px; grid-template-columns: 1fr 170px 1fr; }
-.zf-match .zf-name { left: 0; top: 949px; width: 237px; }
-.zf-match .zf-rounds { position: absolute; left: 22px; top: 152px; width: 193px; }
-.zf-match .zf-rounds h2 { font-size: 22px; padding-bottom: 6px; border-bottom: 2px solid var(--echo); }
-.zf-match .zf-rounds li { padding: 9px 0; border-bottom: 1px solid #ffffff26; }
-.zf-match .zf-rounds small { display: block; font-size: 19px; line-height: 1.3; color: #c4d2f2; }
-.zf-match .zf-rounds b { display: block; font-size: 32px; line-height: 1.2; }
-.zf-match .zf-hp-row { display: flex; justify-content: space-between; font-size: 24px; line-height: 1.2; }
+.zf-game { display: grid; place-items: center; background: #4a7d46; color: #ffffffb0; font-size: 34px; }
+.zf-right { left: 1632px; top: 0; width: 288px; height: 1080px; background: #fff; }
+.zf-bottom { left: 0; top: 918px; width: 1632px; height: 162px; background: #fff; }
+.zf-logo { left: 1632px; top: 0; width: 288px; height: 170px; background: #000; display: grid; place-items: center; }
+.zf-logo img { display: block; width: 284px; }
 
-/* 試合間: 縮小したゲームの右に記録の表、下に大きなHP */
-.zf-between .zf-name { left: 1400px; top: 30px; width: 400px; font-size: 96px; }
-.zf-between .zf-hp { position: absolute; left: 40px; top: 820px; transform: scale(1.7); transform-origin: 0 0; }
-.zf-between .zo-widget { width: 1082px; padding: 10px 0; }
-.zf-between .zf-rounds { position: absolute; left: 1204px; top: 176px; width: 676px; }
-.zf-between .zf-rounds h2 { font-size: 34px; }
-.zf-between table { width: 100%; border-collapse: collapse; font-size: 27px; }
-.zf-between th { font-size: 20px; color: #c4d2f2; text-align: left; padding: 10px 8px; border-bottom: 2px solid var(--echo); white-space: nowrap; }
-.zf-between th[colspan] { text-align: right; }
-.zf-between td { height: 70px; padding: 0 8px; border-bottom: 1px solid #ffffff26; white-space: nowrap; }
-.zf-between td.zf-number { text-align: right; font-size: 32px; width: 62px; }
-.zf-between .zf-item { display: block; font-size: 20px; line-height: 1.35; }
+.zf-table {
+    border: 3px solid #808080;
+    border-collapse: collapse;
+    table-layout: fixed;
+    text-align: center;
+    font: 400 24px/1 "BIZ UDPGothic", "Yu Gothic UI", sans-serif;
+}
+.zf-table th,
+.zf-table td { padding: 0; border: 1px solid #555; font-weight: 400; }
+.zf-table th { background: #bbb; }
+.zf-table td { background: #fff; font-family: "Inter", "BIZ UDPGothic", sans-serif; font-weight: 500; }
+.zf-table td.zf-head,
+.zf-table td.zf-lose { background: #bbb; }
+.zf-table td.zf-now { background: #ffe08a; color: #111; }
+.zf-table td.zf-none { background: none; border: 0; }
+
+/* 時計の見た目(寸法・字間・下線)は、OBSの常時表示の時計と同じにして色だけ変えている。
+   元: mc-clock Copyright (c) 2020 mooncape (MIT License) https://mooncape.net/ */
+.zf-clock { left: 1656px; top: 932px; width: 240px; padding: 10px; text-align: center; font-family: "Roboto", sans-serif; letter-spacing: 3px; }
+.zf-clock div { height: 75px; border-bottom: 2px solid; font-size: 60px; line-height: 60px; }
+.zf-clock small { font-size: 30px; letter-spacing: 2px; }
+.zf-clock > span { display: block; font-size: 30px; line-height: 45px; }
+
+/* --- 練習 --- */
+.zf-damages { left: 1632px; top: 180px; width: 288px; }
+.zf-damage { text-align: center; font-size: 29px; }
+.zf-damage b { display: block; font-size: 100px; line-height: 100px; }
+.zf-players { width: 256px; margin: 4px 0 14px 16px; }
+.zf-players tr { height: 38px; }
+.zf-players td:first-child { width: 174px; background: #bbb; font-family: "BIZ UDPGothic", "Yu Gothic UI", sans-serif; }
+.zf-many .zf-players tr { height: 33px; }
+
+.zf-count { left: 0; top: 930px; width: 244px; text-align: center; }
+.zf-count b { font-size: 96px; line-height: 136px; }
+.zf-recent { left: 244px; top: 930px; width: 1040px; }
+.zf-recent tr { height: 45px; }
+.zf-recent th { width: 120px; font-size: 23px; }
+.zf-recent td { font-size: 21px; }
+.zf-total { left: 1284px; top: 930px; width: 348px; text-align: center; }
+.zf-total b { font-size: 68px; line-height: 134px; }
+
+/* 練習を終えた後。ゲームの場所を全試合の表で覆う */
+.zf-all { left: 0; top: 0; width: 1632px; height: 918px; padding: 20px 24px; background: #fff; display: flex; flex-direction: column; gap: 20px; }
+.zf-all-title { font-size: 44px; line-height: 60px; }
+.zf-all table { width: 1584px; font-size: 36px; }
+.zf-all th { width: 144px; font-size: 28px; }
+.zf-ended .zf-recent { display: none; }
+.zf-ended .zf-total { left: 244px; width: 1388px; font-size: 44px; }
+.zf-ended .zf-total b { font-size: 110px; line-height: 136px; }
+
+/* --- 本番 --- */
+.zf-round { left: 1632px; top: 186px; width: 288px; text-align: center; font-size: 34px; }
+.zf-round b { font-size: 120px; line-height: 130px; }
+.zf-round.zf-sudden b { font-size: 96px; line-height: 104px; }
+.zf-why { display: block; font-size: 25px; line-height: 36px; color: #444; }
+.zf-won { display: block; font-size: 56px; line-height: 66px; }
+
+.zf-rounds { left: 1648px; top: 372px; width: 256px; }
+.zf-rounds tr { height: 92px; }
+.zf-rounds tr:first-child { height: 42px; }
+.zf-rounds th { font-size: 21px; }
+.zf-rounds th:first-child { width: 50px; }
+.zf-rounds th:nth-child(2) { width: 78px; }
+.zf-rounds td { font-size: 27px; }
+.zf-rounds td.zf-small { font-size: 20px; }
+.zf-rounds td img { display: block; width: 44px; margin: 7px auto 0; }
+.zf-rounds td small { display: block; margin-top: 8px; font: 400 14px/1 "BIZ UDPGothic", "Yu Gothic UI", sans-serif; }
+.zf-rounds.zf-six tr { height: 76px; }
+.zf-rounds.zf-six tr:first-child { height: 42px; }
+.zf-rounds.zf-six td img { width: 38px; margin-top: 4px; }
+
+.zf-side { top: 930px; width: 796px; height: 140px; display: grid; grid-template-rows: 44px 52px 38px; column-gap: 16px; align-items: center; }
+.zf-side-mine { left: 16px; grid-template-columns: 136px 1fr 212px; }
+.zf-side-opponent { left: 820px; grid-template-columns: 212px 1fr 136px; text-align: right; }
+.zf-side > * { grid-column: 2; }
+.zf-side b { grid-row: 1 / 4; grid-column: 3; font-size: 116px; line-height: 1; text-align: left; }
+.zf-side-opponent b { grid-column: 1; text-align: right; }
+.zf-name { font-size: 32px; line-height: 40px; }
+.zf-item { font-size: 25px; color: #444; }
+.zf-slot { grid-row: 1 / 4; width: 136px; height: 136px; border: 3px solid #808080; background: #d5d5d5; color: #444; display: grid; place-items: center; text-align: center; font-size: 23px; line-height: 30px; white-space: pre-line; }
+.zf-side .zf-slot { grid-column: 1; }
+.zf-side-opponent .zf-slot { grid-column: 3; }
+.zf-slot img { display: block; width: 130px; }
+.zf-slot.zf-using { border: 6px solid #ffb700; }
+.zf-slot.zf-using img { width: 124px; }
+.zf-slot.zf-used img { filter: grayscale(1); opacity: 0.45; }
+
+.zf-hp { position: relative; height: 48px; background: #d5d5d5; border: 3px solid #808080; }
+.zf-hp i { position: absolute; top: 0; bottom: 0; left: 0; }
+.zf-side-opponent .zf-hp i { left: auto; right: 0; }
+.zf-lag { background: #ffe08a; transition: width 0.8s ease-in 0.6s; }
+.zf-fill { transition: width 0.35s ease-out; }
+.zf-side-mine .zf-fill { background: var(--mine); }
+.zf-side-opponent .zf-fill { background: var(--opponent); }
 
 @media (prefers-reduced-motion: reduce) {
-    .zf-wave { display: none; }
+    .zf-hp i { transition: none; }
 }

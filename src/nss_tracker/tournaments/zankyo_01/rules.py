@@ -217,6 +217,30 @@ def _goal_damage(goal: GoalInput, own_goal_count: int, attack: bool, reduce: boo
     return damage, formula
 
 
+def goal_damages(match: MatchInput, rules: Rules = RULES) -> list[tuple[Optional[str], int]]:
+    """ゴールごとの(ダメージを受けた側, ダメージ)。HP・決着・5試合の区切りに関係なく数える(練習の累計用)。
+
+    どちらの得点か分からないゴールの側はNone、最高ランクが分からない人のゴールは0ダメージ。
+    """
+    reduced = reduced_side(match.legs)
+    own_goals = {side: 0 for side in SIDES}
+    result: list[tuple[Optional[str], int]] = []
+    for goal in match.goals:
+        if goal.side is None:
+            result.append((None, 0))
+            continue
+        target = other_side(goal.side)
+        if goal.own_goal:
+            own_goals[target] += 1
+        elif goal.rank is None:
+            result.append((target, 0))
+            continue
+        attack = match.items.get(goal.side) == ITEM_ATTACK
+        damage, _ = _goal_damage(goal, own_goals[target], attack, reduced == target, rules)
+        result.append((target, damage))
+    return result
+
+
 def _heal(hp: dict[str, int], side: str, amount: int, rules: Rules) -> int:
     """回復して、実際に増えた量を返す。"""
     before = hp[side]

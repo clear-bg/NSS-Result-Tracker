@@ -193,6 +193,7 @@ class MatchView:
     match_no: Optional[int]  # 進行中の試合の番号(live_match)
     time: str
     score: Optional[tuple[int, int]]
+    result: Optional[str]  # 自チームから見た勝敗(win/lose/draw)。進行中ならNone
     settings: MatchSettings
     members: dict[str, list[int]]
     auto_legs: dict[str, int]
@@ -209,6 +210,7 @@ class RoomData:
     title: Optional[str]
     players: dict[int, PlayerInfo]
     side_players: dict[str, list[int]]  # 得点者の選択肢(陣営ごとの候補)
+    entry_players: dict[str, list[int]]  # 対戦の組み合わせのエントリーのメンバー
     side_names: dict[str, Optional[str]]  # エントリーの名前(無ければNone)
     matches: list[MatchView]
     live: bool
@@ -348,6 +350,7 @@ def _build_match_view(
     match_no: Optional[int],
     time: str,
     score: Optional[tuple[int, int]],
+    result: Optional[str] = None,
 ) -> MatchView:
     auto_legs = {side: sum(1 for p in members[side] if p in players and players[p].is_leg) for side in SIDES}
     legs = {side: settings.legs[side] if settings.legs[side] is not None else auto_legs[side] for side in SIDES}
@@ -358,6 +361,7 @@ def _build_match_view(
         match_no=match_no,
         time=time,
         score=score,
+        result=result,
         settings=settings,
         members=members,
         auto_legs=auto_legs,
@@ -425,6 +429,7 @@ def _saved_match_views(conn: sqlite3.Connection, room_id: int, players, side_pla
                 match_no=None,
                 time=(match["vs_detected_at"] or match["detected_at"])[11:16],
                 score=(match["score_mine"], match["score_opponent"]) if has_score else None,
+                result=match["result"],
             )
         )
     return views
@@ -504,6 +509,7 @@ def load_room(conn: sqlite3.Connection, room_id: int) -> Optional[RoomData]:
         title=room["title"],
         players=players,
         side_players=side_players,
+        entry_players=entry_players,
         side_names=names,
         matches=views,
         live=live is not None,

@@ -68,7 +68,7 @@
         if (document.activeElement) {
           document.activeElement.blur();
         }
-        showMessage("保存しました。", true);
+        showMessage(form.dataset.done || "保存しました。", true);
         return refresh(true);
       })
       .catch(function (error) {
