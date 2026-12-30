@@ -64,6 +64,14 @@
       <p class="arena-auto-live" id="arena-auto-live" hidden><span id="arena-auto-live-text"></span> <button type="button" class="arena-sub" id="arena-auto-confirm" hidden></button></p>
       <ul class="arena-auto-notes" id="arena-auto-notes"></ul>
     </div>
+    {# Issue #571: 配信画面の枠に勝敗を出す人。選んだ時点で保存する #}
+    <label class="arena-own">配信画面に勝敗を出す自分
+      <select id="arena-own">
+        <option value="">{{ "自動(" ~ own.auto_name ~ ")" if own.auto_name else "自動" if own.chosen else "自動(まだ分かりません)" }}</option>
+        {% for member in own.members %}<option value="{{ member.id }}"{% if member.id == own.chosen %} selected{% endif %}>{{ member.name }}</option>{% endfor %}
+      </select>
+      <span class="arena-note" id="arena-own-status" role="status"></span>
+    </label>
     <script id="arena-auto-data" type="application/json">{{ auto | tojson }}</script>
     {% endif %}
 

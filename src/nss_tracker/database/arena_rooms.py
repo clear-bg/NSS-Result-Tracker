@@ -18,6 +18,11 @@
 手で空欄に戻したラウンドは自動の値に戻る。まだDBに無い進行中の試合は`live_match`から読む
 (`fetch_live_fill`。最後のラウンドを途中で切り上げると次のVS画面が来るまで記録されないため)。
 
+**自分は誰か(Issue #571)**: 配信画面に自分の勝敗を出すため、参加者のうち誰が自分かを決める
+(`fetch_own_player`)。VS画面の自チームのスロット0は常に自分なので、これまでの試合でそこに
+一番多く出ている参加者にする。名前を読めていない場合のために/arenaで選ぶこともでき
+(`arena_rooms.own_player_id`)、選んだ人は次のアリーナの部屋でも引き継ぐ(自分は毎回同じ人のため)。
+
 `arena_rooms`に行がある部屋がアリーナの部屋。普通の専用部屋を探すSQLは`NOT_ARENA_SQL`で除く。
 スキーマの作成はdb.connect()がensure_schema()を呼んで行う。このモジュールはdb.pyを
 importしない(循環importを避けるため)。
@@ -45,6 +50,7 @@ CREATE TABLE IF NOT EXISTS arena_rooms (
     memo TEXT,
     session_id INTEGER REFERENCES arena_sessions(id),  -- 保存したセッション。NULLなら途中
     discarded_at TEXT,              -- 「記録しない」にした時刻
+    own_player_id INTEGER REFERENCES players(id),  -- /arenaで選んだ自分(Issue #571)。NULLなら自動
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -63,6 +69,9 @@ NOT_ARENA_SQL = "r.id NOT IN (SELECT private_room_id FROM arena_rooms)"
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(_SCHEMA)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(arena_rooms)")}
+    if "own_player_id" not in columns:  # Issue #571より前のDB
+        conn.execute("ALTER TABLE arena_rooms ADD COLUMN own_player_id INTEGER REFERENCES players(id)")
     conn.commit()
 
 
@@ -204,6 +213,65 @@ def fetch_room(conn: sqlite3.Connection, room_id: int) -> Optional[ArenaRoom]:
     """アリーナの部屋を返す。アリーナの部屋でなければNone。"""
     row = conn.execute(f"{_SELECT} WHERE a.private_room_id = ?", (room_id,)).fetchone()
     return _from_row(conn, row) if row else None
+
+
+def fetch_room_with_live(
+    conn: sqlite3.Connection, room_id: int
+) -> tuple[Optional[ArenaRoom], Optional[auto_fill.LiveFill]]:
+    """部屋と進行中の試合を、同じ時点のものとして返す(試合の保存と入れ替わる途中を見せないため)。"""
+    with live_match.lock:
+        room = fetch_room(conn, room_id)
+        return room, fetch_live_fill(conn, room_id) if room is not None else None
+
+
+def fetch_latest_room_id(conn: sqlite3.Connection) -> Optional[int]:
+    return conn.execute("SELECT MAX(private_room_id) FROM arena_rooms").fetchone()[0]
+
+
+@dataclass(frozen=True)
+class OwnPlayer:
+    """参加者のうちの自分(Issue #571)。分からなければslot・player_idはNone。"""
+
+    slot: Optional[int]  # アリーナの並び順(0始まり)
+    player_id: Optional[int]
+    is_chosen: bool  # この部屋で選んだか(Falseなら自動)
+
+
+def _guess_own_player_id(conn: sqlite3.Connection, slots: dict[int, int]) -> Optional[int]:
+    """前に選んだ人、いなければ自チームのスロット0に一番多く出ている参加者。"""
+    for row in conn.execute(
+        "SELECT own_player_id FROM arena_rooms WHERE own_player_id IS NOT NULL ORDER BY updated_at DESC"
+    ):
+        if row[0] in slots:
+            return row[0]
+    for row in conn.execute(
+        "SELECT player_id FROM match_participants WHERE side = 'mine' AND slot = 0 AND player_id IS NOT NULL "
+        "GROUP BY player_id ORDER BY COUNT(*) DESC, MAX(match_id) DESC"
+    ):
+        if row[0] in slots:
+            return row[0]
+    return None
+
+
+def fetch_own_player(conn: sqlite3.Connection, room_id: int) -> OwnPlayer:
+    slots = _slots(conn, room_id)
+    row = conn.execute("SELECT own_player_id FROM arena_rooms WHERE private_room_id = ?", (room_id,)).fetchone()
+    chosen = row[0] if row else None
+    if chosen in slots:
+        return OwnPlayer(slots[chosen], chosen, True)
+    guessed = _guess_own_player_id(conn, slots)
+    return OwnPlayer(slots.get(guessed), guessed, False)
+
+
+def set_own_player(conn: sqlite3.Connection, room_id: int, player_id: Optional[int]) -> None:
+    """配信画面に勝敗を出す自分を選ぶ(Noneなら自動に戻す)。参加者以外はArenaInputError。"""
+    if player_id is not None and player_id not in _slots(conn, room_id):
+        raise ArenaInputError("自分は、この部屋の参加者から選んでください")
+    with conn:
+        conn.execute(
+            "UPDATE arena_rooms SET own_player_id = ?, updated_at = ? WHERE private_room_id = ?",
+            (player_id, now_jst().isoformat(), room_id),
+        )
 
 
 def fetch_unfinished_rooms(conn: sqlite3.Connection) -> list[ArenaRoom]:

@@ -8,7 +8,7 @@
 入口の決まりはnss_tracker.tournaments.registry参照。
 """
 
-from nss_tracker.tournaments.obs_scenes import TournamentObsScenes
+from nss_tracker.obs_scenes import RoomObsScenes
 from nss_tracker.tournaments.zankyo_01.store import CODE, ensure_schema, on_match_saved
 
 OVERLAY_LABELS = {
@@ -17,7 +17,7 @@ OVERLAY_LABELS = {
     "/overlay/zankyo_01/between": "残響 配信の枠(試合間)",
 }
 # OBS側のシーン・ソースの名前(Issue #566)。OBSで名前を変えたらここも揃える
-OBS_SCENES = TournamentObsScenes(
+OBS_SCENES = RoomObsScenes(
     in_match="残響_試合中",
     between_matches="残響_試合間",
     browser_sources=("残響 枠(試合中)", "残響 枠(試合間)"),

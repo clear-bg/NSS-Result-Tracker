@@ -1,0 +1,61 @@
+/* アリーナの配信画面の枠(Issue #571)。ゲーム画面の位置はarena_overlay_pages.pyのGAME_AREA */
+.af-page {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: #0f5132;
+    color: #fff;
+    font-family: "Zen Kaku Gothic New", "Yu Gothic UI", sans-serif;
+    font-weight: 700;
+}
+.af-page [hidden] { display: none; }
+.af-number { font-family: "Roboto", sans-serif; font-variant-numeric: tabular-nums; }
+.af-pitch { position: absolute; inset: 0; width: 1920px; height: 1080px; }
+.af-side { fill: #0c4429; }
+.af-line { fill: none; stroke: #fff; stroke-opacity: 0.35; stroke-width: 5; }
+.af-game { position: absolute; display: grid; place-items: center; outline: 4px solid #fff; background: #06150d; color: #ffffff80; }
+
+.af-band {
+    position: absolute;
+    left: 0;
+    top: 974px;
+    width: 1920px;
+    height: 106px;
+    box-sizing: border-box;
+    padding: 0 56px;
+    display: grid;
+    grid-template-columns: 150px 420px 1fr 230px;
+    align-items: center;
+    background: #0f5132;
+    white-space: nowrap;
+}
+.af-clock { font-size: 54px; }
+.af-round { padding-left: 34px; font-size: 34px; }
+.af-round b { font-size: 58px; }
+.af-round i { font-size: 36px; font-style: normal; }
+.af-finished,
+.af-round[data-finished="true"] .af-progress { display: none; }
+.af-round[data-finished="true"] .af-finished { display: inline; }
+
+.af-cells { grid-column: 3; margin: 0; padding: 0; display: flex; justify-content: center; gap: 8px; list-style: none; }
+.af-cells li {
+    width: 60px;
+    height: 60px;
+    box-sizing: border-box;
+    display: grid;
+    place-items: center;
+    border: 2px solid #ffffff70;
+    border-radius: 50%;
+    font: 700 30px "Roboto", sans-serif;
+    color: #ffffffc0;
+}
+.af-cells li[data-state="win"],
+.af-cells li[data-state="lose"] { font: 700 32px "Zen Kaku Gothic New", "Yu Gothic UI", sans-serif; }
+.af-cells li[data-state="win"] { border-color: #f4fbf2; background: #f4fbf2; color: #0b4a2a; }
+.af-cells li[data-state="lose"] { border-color: #ffc9b8; background: #0a3a24; color: #ffc9b8; }
+.af-cells li[data-state="current"] { border-color: #ffd84d; background: #ffd84d; color: #33280a; }
+
+.af-total { grid-column: 4; display: flex; justify-content: flex-end; gap: 24px; font-size: 34px; }
+.af-total b { font-size: 68px; }
+.af-lost { color: #ffc9b8; }

@@ -1467,6 +1467,7 @@ _OVERLAY_WIDGET_LABELS = {
     "/overlay/vs-rank-comparison": "対戦相手ランク比較",
     "/overlay/rank-delta-distribution": "ランク増減分布",
     "/overlay/dive-time": "次に潜る時間",
+    "/overlay/arena": "アリーナ 配信の枠",
 }
 
 
@@ -3822,7 +3823,9 @@ def create_app(db_path: Path) -> FastAPI:
     # Issue #517: プレイヤー管理ページ(server.pyが大きくなりすぎないよう別モジュールに置く)
     player_pages.register_routes(app, db_path, _TEMPLATES, _static_asset_version, _connect)
     # Issue #554: アリーナの集計ページ
-    arena_pages.register_routes(app, db_path, _TEMPLATES, _static_asset_version, _connect)
+    arena_pages.register_routes(
+        app, db_path, _TEMPLATES, _static_asset_version, _connect, _overlay_debug_bg_style
+    )
     # Issue #518: 大会一覧・大会ページ(同じ理由で別モジュール)
     tournament_pages.register_routes(
         app, db_path, _TEMPLATES, _static_asset_version, _connect, _private_room_summary, _private_room_counts_text
