@@ -90,6 +90,7 @@ from nss_tracker.rank_entry_clips import (
     RankEntryClipRecorder,
     _draw_gauge_ticks,
 )
+from nss_tracker.room_scenes import RoomSceneSync
 from nss_tracker.state.match_state import (
     VS_SCREEN_LOCKOUT_SECONDS,
     MatchResult,
@@ -99,7 +100,6 @@ from nss_tracker.state.match_state import (
     _run_vs_screen_ocr,
 )
 from nss_tracker.timeutil import JST, now_jst
-from nss_tracker.tournament_scenes import TournamentSceneSync
 from nss_tracker.tournaments import registry as tournament_registry
 from nss_tracker.virtual_camera_status import VirtualCameraMonitor
 from nss_tracker.web.runner import start_web_server_thread
@@ -599,7 +599,7 @@ def run(
     prev_state = machine.current_state
     prev_in_match = machine.in_match
     prev_live_version = machine.live_version
-    tournament_scenes = TournamentSceneSync()
+    room_scenes = RoomSceneSync()
     frame_read_timeout_seconds = get_frame_read_timeout_seconds()
     # Issue #71: Ctrl+C受信時にセッションサマリを出すための内訳カウンタ
     session_results = {"win": 0, "lose": 0, "draw": 0}
@@ -627,9 +627,9 @@ def run(
     expected_frame_interval_seconds = 1.0 / fps
     last_frame_read_at = time.monotonic()
 
-    # Issue #566: 起動時に大会の部屋を選んでいれば、OCRの準備を待たずに大会用のシーンへ切り替える
+    # Issue #566: 起動時に大会・アリーナの部屋を選んでいれば、OCRの準備を待たずに専用のシーンへ切り替える
     if not detection_pause.is_paused():
-        tournament_scenes.sync(conn, obs_controller, machine.in_match)
+        room_scenes.sync(conn, obs_controller, machine.in_match)
 
     _warmup_ocr_engines()
 
@@ -697,8 +697,8 @@ def run(
                     blackout_watcher.consume()
                 continue
 
-            # Issue #566: /adminで大会の選択が変わったら、シーン切替の行き先を合わせる
-            tournament_scenes.sync(conn, obs_controller, prev_in_match)
+            # Issue #566: /adminで大会・アリーナの選択が変わったら、シーン切替の行き先を合わせる
+            room_scenes.sync(conn, obs_controller, prev_in_match)
 
             # Issue #398: read()が返した1枚だけでなく、前回の処理以降に
             # キャプチャ側が受け取った全フレームの暗転観測結果を渡す

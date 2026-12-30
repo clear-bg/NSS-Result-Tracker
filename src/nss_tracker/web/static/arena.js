@@ -228,6 +228,16 @@
           .then(function (data) { if (data) applyAuto(data); })
           .catch(function () { /* 読めなければ今の表示のまま、次の回で読み直す */ });
       }, 2000);
+
+      // Issue #571: 配信画面に勝敗を出す自分
+      var ownSelect = document.getElementById("arena-own");
+      ownSelect.addEventListener("change", function () {
+        var ownStatus = document.getElementById("arena-own-status");
+        fetch("/arena/rooms/" + roomId + "/own", { method: "POST", body: new URLSearchParams({ player_id: ownSelect.value }) }).then(
+          function (response) { ownStatus.textContent = response.ok ? "保存しました" : "保存できませんでした(ページを読み込み直してください)"; },
+          function () { ownStatus.textContent = "保存できませんでした(システムが動いているか確認してください)"; }
+        );
+      });
     }
 
     nameInputs.forEach(function (input) {

@@ -36,8 +36,10 @@ Issue #248対応: 配信によっては手動でシーンを操作したい場�
 (上記のシーン名事前確認・ブラウザソース再読み込みを含む)は維持したまま、
 `set_in_match`呼び出し時のシーン切替だけをスキップする。
 
-Issue #566: 専用のシーンを持つ大会の部屋を選んでいる間は、行き先をその大会のシーンに
-差し替える(`use_tournament_scenes`、呼び出しはtournament_scenes.py)。
+Issue #566/#571: 専用のシーンを持つ大会の部屋・アリーナの部屋を選んでいる間は、行き先を
+そのシーンに差し替える(`use_room_scenes`、呼び出しはroom_scenes.py)。試合中と試合間が同じ
+シーン(アリーナ)なら、使い始めるときに1回だけ切り替え、試合の開始・終了では何もしない
+(手でシーンを変えていても、試合のたびに戻してしまわないように)。
 """
 
 import logging
@@ -48,7 +50,7 @@ import websocket
 from obsws_python.error import OBSSDKError
 
 from nss_tracker.config import get_obs_scene_switching_enabled
-from nss_tracker.tournaments.obs_scenes import TournamentObsScenes
+from nss_tracker.obs_scenes import RoomObsScenes
 
 logger = logging.getLogger("nss_tracker.obs_control")
 
@@ -70,7 +72,9 @@ class ObsSceneController:
     ) -> None:
         self._scene_in_match = scene_in_match
         self._scene_between_matches = scene_between_matches
-        self._tournament_scenes: Optional[TournamentObsScenes] = None
+        self._room_scenes: Optional[RoomObsScenes] = None
+        # 試合中・試合間で共通のシーンへ切り替え済みか(切替がオフの間に使い始めた場合はFalseのまま)
+        self._single_scene_shown = False
         self._client: obs.ReqClient | None = None
         try:
             self._client = obs.ReqClient(host=host, port=port, password=password, timeout=_CONNECT_TIMEOUT_SECONDS)
@@ -145,32 +149,36 @@ class ObsSceneController:
         if not get_obs_scene_switching_enabled():
             logger.debug("OBSシーン自動切替は無効化されているためスキップしました")
             return
-        if self._tournament_scenes is not None:
-            scenes = self._tournament_scenes
+        scenes = self._room_scenes
+        if scenes is not None:
+            if scenes.is_single and self._single_scene_shown:
+                return
             scene = scenes.in_match if in_match else scenes.between_matches
         else:
             scene = self._scene_in_match if in_match else self._scene_between_matches
         try:
             self._client.set_current_program_scene(scene)
+            self._single_scene_shown = scenes is not None and scenes.is_single
             logger.info("OBSシーンを切り替えました: %s", scene)
         except (OSError, OBSSDKError, websocket.WebSocketException) as exc:
             logger.warning("OBSシーンの切り替えに失敗しました(scene=%s): %s", scene, exc)
 
-    def use_tournament_scenes(self, scenes: Optional[TournamentObsScenes], in_match: bool) -> None:
-        """シーン切替の行き先を大会用のシーンにし(Noneなら普段のシーンに戻し)、すぐに切り替える。
+    def use_room_scenes(self, scenes: Optional[RoomObsScenes], in_match: bool) -> None:
+        """シーン切替の行き先を専用のシーンにし(Noneなら普段のシーンに戻し)、すぐに切り替える。
 
-        大会用のシーンがOBSに無ければ、WARNINGを出して普段のシーンを使う。
+        専用のシーンがOBSに無ければ、WARNINGを出して普段のシーンを使う。
         """
         if self._client is None:
             return
-        if scenes is not None and not self._has_tournament_scenes(scenes):
+        if scenes is not None and not self._has_room_scenes(scenes):
             scenes = None
-        if scenes == self._tournament_scenes:
+        if scenes == self._room_scenes:
             return
-        self._tournament_scenes = scenes
+        self._room_scenes = scenes
+        self._single_scene_shown = False
         if scenes is not None:
             logger.info(
-                "大会用のOBSシーンを使います(試合中=%s 試合間=%s)", scenes.in_match, scenes.between_matches
+                "専用のOBSシーンを使います(試合中=%s 試合間=%s)", scenes.in_match, scenes.between_matches
             )
             self._refresh_browser_sources(scenes.browser_sources)
         else:
@@ -179,15 +187,15 @@ class ObsSceneController:
             )
         self.set_in_match(in_match)
 
-    def _has_tournament_scenes(self, scenes: TournamentObsScenes) -> bool:
+    def _has_room_scenes(self, scenes: RoomObsScenes) -> bool:
         try:
             names = {scene["sceneName"] for scene in self._client.get_scene_list().scenes}
         except (OSError, OBSSDKError, websocket.WebSocketException) as exc:
             logger.warning("OBSのシーン一覧を取得できなかったため、普段のシーンを使います: %s", exc)
             return False
-        missing = [name for name in (scenes.in_match, scenes.between_matches) if name not in names]
+        missing = [name for name in dict.fromkeys((scenes.in_match, scenes.between_matches)) if name not in names]
         if missing:
-            logger.warning("大会用のシーンがOBSに無いため、普段のシーンを使います: %s", ", ".join(missing))
+            logger.warning("専用のシーンがOBSに無いため、普段のシーンを使います: %s", ", ".join(missing))
         return not missing
 
     def close(self) -> None:

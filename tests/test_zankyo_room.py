@@ -21,7 +21,7 @@ from nss_tracker.players import PeakRank, PlayerInput
 from nss_tracker.private_room import TournamentSelection
 from nss_tracker.state.match_state import GoalEvent, LiveMatchView, MatchResult
 from nss_tracker.timeutil import JST
-from nss_tracker.tournament_scenes import TournamentSceneSync
+from nss_tracker.room_scenes import RoomSceneSync
 from nss_tracker.tournaments import core
 from nss_tracker.tournaments.zankyo_01 import OBS_SCENES, rules, store
 from nss_tracker.web.server import create_app
@@ -331,10 +331,10 @@ def test_obs_scenes_follow_the_selected_room(room, monkeypatch):
     calls = []
 
     class _Controller:
-        def use_tournament_scenes(self, scenes, in_match):
+        def use_room_scenes(self, scenes, in_match):
             calls.append((scenes, in_match))
 
-    sync, controller = TournamentSceneSync(), _Controller()
+    sync, controller = RoomSceneSync(), _Controller()
     # 「新しい部屋」を選んだだけで、まだ部屋が無い
     private_room.set_tournament_selection(TournamentSelection(room.tournament_id, "practice"))
     sync.sync(room.conn, controller, False)
@@ -355,7 +355,7 @@ def test_obs_scenes_are_unchanged_for_a_tournament_without_its_own(room):
         core.parse_tournament_input(name="別の大会", entry_format="team4", host_name="", memo="", days=()),
     )
     private_room.set_tournament_selection(TournamentSelection(other, "main", room.room_id))
-    TournamentSceneSync().sync(room.conn, None, False)  # controllerを呼べば失敗する
+    RoomSceneSync().sync(room.conn, None, False)  # controllerを呼べば失敗する
 
 
 @pytest.mark.parametrize(
@@ -415,7 +415,7 @@ def test_run_saves_the_corrected_match_before_showing_the_next_one(room, monkeyp
     obs = type(
         "Obs",
         (),
-        {"set_in_match": lambda self, value: None, "use_tournament_scenes": lambda self, *args: scenes.append(args)},
+        {"set_in_match": lambda self, value: None, "use_room_scenes": lambda self, *args: scenes.append(args)},
     )()
     recorders = [RankEntryClipRecorder(output_dir=tmp_path / name) for name in ("a", "b")]
     main.run(_ListReader([_BRIGHT_FRAME] * 3), _LiveMachine(), room.conn, room.session_id, obs, 10.0, *recorders)

@@ -23,7 +23,11 @@ Issue #569: アリーナの部屋(/adminでアリーナを選んで作った専�
 
 Issue #570: アリーナの部屋では、試合の記録から決まる勝利チームを自動で入れる
 (`database/arena_rooms.py`)。ページは`/api/arena/rooms/{id}/auto`を2秒ごとに読み、手で入れて
-いないラウンドだけを書き換える(名前・メモ等の入力途中には触らない)。`/arena`だけで入力する従来の使い方は変えていない。
+いないラウンドだけを書き換える(名前・メモ等の入力途中には触らない)。
+`/arena`だけで入力する従来の使い方は変えていない。
+
+Issue #571: 配信画面の枠(/overlay/arena)に勝敗を出す「自分」を、部屋の入力ページで選べる。
+普段は自動で決まり、名前を読めなかったときだけ選ぶ想定。
 """
 
 import logging
@@ -45,7 +49,7 @@ from nss_tracker.database import arena_rooms as arena_room_db
 from nss_tracker.database import players as player_db
 from nss_tracker.database import room_members as room_member_db
 from nss_tracker.timeutil import JST, now_jst
-from nss_tracker.web import arena_data_pages, arena_order_pages, arena_season_pages
+from nss_tracker.web import arena_data_pages, arena_order_pages, arena_overlay_pages, arena_season_pages
 
 _logger = logging.getLogger("nss_tracker.web")
 
@@ -146,6 +150,7 @@ def register_routes(
     templates: Jinja2Templates,
     static_asset_version: Callable[[str], str],
     connect: Callable[[Path], sqlite3.Connection],
+    overlay_debug_bg_style: Callable[[Request], str],
 ) -> None:
     """/arena以下のルートをappに登録する(include_routerを使わない理由はplayer_pages参照)。"""
     # Issue #555: シーズン管理(/arena/seasons)は別モジュール
@@ -154,6 +159,11 @@ def register_routes(
     arena_data_pages.register_routes(app, db_path, templates, static_asset_version, connect)
     # Issue #557: 並び順の推定(/arena/order)
     arena_order_pages.register_routes(app, db_path, templates, static_asset_version, connect)
+
+    # Issue #571: 配信画面の枠(/overlay/arena)
+    arena_overlay_pages.register_routes(
+        app, db_path, templates, static_asset_version, connect, overlay_debug_bg_style
+    )
 
     def assets() -> dict:
         return {
@@ -177,9 +187,9 @@ def register_routes(
         try:
             unfinished = arena_room_db.fetch_unfinished_rooms(conn)
             auto = _auto_payload(room, arena_room_db.fetch_live_fill(conn, room.room_id)) if room else None
-            room_names = (
-                [member.player_name for member in room_member_db.fetch_room_members(conn, room.room_id)] if room else []
-            )
+            members = room_member_db.fetch_room_members(conn, room.room_id) if room else []
+            own = arena_room_db.fetch_own_player(conn, room.room_id) if room else None
+            room_names = [member.player_name for member in members]
             room_names = (room_names + [""] * core.SLOT_COUNT)[: core.SLOT_COUNT]
             try:
                 active = arena_db.ensure_first_season(conn)
@@ -239,6 +249,15 @@ def register_routes(
             "form": form,
             "from_server": from_server,
             "room": {"id": room.room_id, "label": _room_label(room)} if room else None,
+            "own": {
+                "members": [{"id": member.player_id, "name": member.player_name} for member in members],
+                "chosen": own.player_id if own.is_chosen else None,
+                "auto_name": next((m.player_name for m in members if m.player_id == own.player_id), None)
+                if not own.is_chosen
+                else None,
+            }
+            if own is not None
+            else None,
             "saved_from_room": saved_from_room,
             "unfinished_rooms": [
                 {
@@ -370,6 +389,21 @@ def register_routes(
                 _parse_held_at(held_at_text) if held_at_text else None,
                 str(data.get("memo", "")),
             )
+        except ArenaInputError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        finally:
+            conn.close()
+        return {"status": "ok"}
+
+    @app.post("/arena/rooms/{room_id}/own")
+    def arena_room_own(room_id: int, player_id: str = Form("")):
+        """配信画面に勝敗を出す自分を選ぶ(Issue #571)。空欄なら自動に戻す。"""
+        room_or_404(room_id)
+        if player_id and not player_id.isdigit():
+            return JSONResponse({"error": "自分の値が正しくありません"}, status_code=400)
+        conn = connect(db_path)
+        try:
+            arena_room_db.set_own_player(conn, room_id, int(player_id) if player_id else None)
         except ArenaInputError as exc:
             return JSONResponse({"error": str(exc)}, status_code=409)
         finally:

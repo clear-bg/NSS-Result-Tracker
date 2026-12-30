@@ -1,0 +1,29 @@
+{# アリーナの配信画面の枠(Issue #571)。1920x1080で、OBSではこの上にゲーム画面を重ねる。
+   ゲームを置く位置はarena_overlay_pages.pyのGAME_AREA #}
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>アリーナ 配信の枠</title>
+<link rel="preconnect" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@700&family=Zen+Kaku+Gothic+New:wght@700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/overlay.css">
+<link rel="stylesheet" href="/static/overlay_arena.css?v={{ css_version }}">
+</head>
+<body>
+<div class="af-page">
+  <svg class="af-pitch" viewBox="0 0 1920 1080" aria-hidden="true">
+    <path class="af-side" d="M0 0H112V1080H0ZM1808 0H1920V1080H1808Z"/>
+    <path class="af-line" d="M40 -10V1090M1880 -10V1090M40 360A180 180 0 0 1 40 720M1880 360A180 180 0 0 0 1880 720"/>
+  </svg>
+  <div class="af-game" style="left: {{ game.left }}px; top: {{ game.top }}px; width: {{ game.width }}px; height: {{ game.height }}px">{% if debug %}ゲーム画面({{ game.width }}×{{ game.height }}){% endif %}</div>
+  <div class="af-band">
+    <div class="af-clock af-number" id="af-clock"></div>
+    <div class="af-round" id="af-round" hidden>アリーナ <span class="af-progress"><b class="af-number" id="af-current"></b><i class="af-number"> / {{ total }}</i> 試合目</span><span class="af-finished">全{{ total }}試合終了</span></div>
+    <ol class="af-cells" id="af-cells" hidden>{% for _ in range(total) %}<li></li>{% endfor %}</ol>
+    <div class="af-total" id="af-total" hidden><span><b class="af-number" id="af-wins"></b> 勝</span><span class="af-lost"><b class="af-number" id="af-losses"></b> 敗</span></div>
+  </div>
+</div>
+<script src="/static/overlay_arena.js?v={{ js_version }}" data-url="{{ api_url }}" data-interval-ms="{{ interval_ms }}"></script>
+</body>
+</html>

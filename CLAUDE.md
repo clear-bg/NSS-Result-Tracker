@@ -376,7 +376,7 @@ Nintendo Switch Sports「サッカー」のプレイ映像をキャプチャー�
 - 対戦の区切りは、決着した次の試合から自動で新しい対戦。途中で切り上げたときは「この試合から新しい対戦」で区切る
 - OBSウィジェット(`/overlay/zankyo_01/hp`)は、HPバーを動かすため`overlay-refresh.js`(body差し替え)を使わず、JSONを0.5秒ごとに読んで値だけを書き換える。`/admin`で残響の部屋を選んでいる間だけ出す。得点者の名前は出さない
 - **残響用のOBSシーン(Issue #566)**: `/admin`で残響の部屋を選んでいる間だけ、OBSシーン自動切替の行き先を`残響_試合中`・`残響_試合間`にする。普段のシーン(`Switch`・`BetweenMatches`)は変えない(ユーザー要望)。配置と装飾はモックアップから、ゲームを右下に縮めて上の帯にHPを出す案・濃紺に「残響」の文字から広がる波紋の案をユーザーと選んだ
-  - シーンを持つ大会は`tournaments/<大会ID>/__init__.py`の`OBS_SCENES`で決める(無ければNone=普段のシーン)。検知ループが`tournament_scenes.py`の`sync()`を毎フレーム呼び、選択が変わったときだけ`ObsSceneController.use_tournament_scenes()`を呼ぶ。部屋を作った・「続き」を選んだ・選択を外した時点でも、その場で切り替える。「新しい部屋」を選んだだけで部屋がまだ無い間は普段のシーンのまま
+  - シーンを持つ大会は`tournaments/<大会ID>/__init__.py`の`OBS_SCENES`で決める(無ければNone=普段のシーン)。検知ループが`room_scenes.py`(Issue #571でアリーナと共用にした)の`sync()`を毎フレーム呼び、選択が変わったときだけ`ObsSceneController.use_room_scenes()`を呼ぶ。部屋を作った・「続き」を選んだ・選択を外した時点でも、その場で切り替える。「新しい部屋」を選んだだけで部屋がまだ無い間は普段のシーンのまま
   - OBSに大会用のシーンが無ければWARNINGを出して普段のシーンを使う。`OBS_SCENE_SWITCHING_ENABLED`が`false`なら切り替えない
   - 枠(`/overlay/zankyo_01/match`・`/overlay/zankyo_01/between`)は1920x1080の1枚のページで、OBSではゲーム画面の下に敷く。ゲームの位置(`GAME_AREAS`)を変えるときはOBS側も揃える。時計も枠に描く(既存の時計は背景が黒で、濃紺の中で浮くため)。合計ランク比較は専用部屋では数字が入らないため置いていない
   - 検知への影響は無い(仮想カメラは配信中のシーンではなく`Result-Tracker`シーンに固定されているため。2026-12-29にOBSの設定で確認)
@@ -464,7 +464,7 @@ Nintendo Switch Sports「サッカー」のプレイ映像をキャプチャー�
 
 #### /adminでアリーナの部屋を始める(Issue #569、親Issue #568)
 
-`/admin`で専用部屋を選んだときの「部屋の種類」に**アリーナ**を足し、専用部屋のまとまり(#506)とアリーナのセッションを結び付けた。勝利チームの自動入力は下の#570、専用のOBSシーンは#571で扱う。**`/arena`だけで手入力する従来の使い方は残す**(アリーナは勝敗が決していそうなら試合の途中で次の設定画面へ移ることが多く、結果画面まで行かないことがあるため、自動入力は手入力の上に足す形にする)。
+`/admin`で専用部屋を選んだときの「部屋の種類」に**アリーナ**を足し、専用部屋のまとまり(#506)とアリーナのセッションを結び付けた。勝利チームの自動入力は下の#570、専用のOBSシーンは下の#571。**`/arena`だけで手入力する従来の使い方は残す**(アリーナは勝敗が決していそうなら試合の途中で次の設定画面へ移ることが多く、結果画面まで行かないことがあるため、自動入力は手入力の上に足す形にする)。
 
 - **1部屋=1セッション(14ラウンド)。** 続けてもう1セット遊ぶときも新しい部屋を作る(ユーザーとの相談で決定)
 - **途中のセッションは`arena_sessions`に入れず、別のテーブル(`arena_rooms`・`arena_room_rounds`、`database/arena_rooms.py`)に持つ。** レート・戦績・並び順の推定が途中の内容を数えないようにするため。保存すると`arena_sessions`に入り、`arena_rooms.session_id`で結び付く。保存したセッションを削除すると途中の状態に戻る
@@ -489,7 +489,19 @@ Nintendo Switch Sports「サッカー」のプレイ映像をキャプチャー�
 - **14ラウンドが埋まっても自動では保存しない。** 表を確かめて、これまでどおり自分で保存する
 - 画面: ラウンドのボタンの下に「自動」「スコア」(途中で切り上げた試合のスコアから判断)「要確認」(埋められなかった)「手入力」の印を出し、理由をその下に並べる。**集計表と画像の見た目は変えていない。** `/api/arena/rooms/{id}/auto`を2秒ごとに読み、手で入れていないラウンドだけを書き換える(名前・メモ等の入力途中には触らない)
 - ボタンは押すたびに、自動の値(無ければ空欄)→Blue→Org→自動の値(自動と同じ値は飛ばす)
-- **実際のアリーナの配信では未確認**(2026-12-30時点。名前の読み取り(#529)・中断した試合の記録(#493)とも、それ以降に専用部屋の試合が無い)
+- **自動入力は実際のアリーナの配信では未確認**(2026-12-30時点。名前の読み取り(#529)・中断した試合の記録(#493)とも、それ以降に専用部屋の試合が無い)
+
+#### アリーナ専用のOBSシーン(`/overlay/arena`、Issue #571)
+
+アリーナの部屋を選んでいる間は、OBSのシーンを`アリーナ`にする。残響(#566)と同じく、1920x1080の枠のページの上にゲーム画面を重ねる。見た目はArtifactのモックアップ3案(左の列と上の帯/下の帯だけ/右の列と下の帯)から**下の帯だけの案**をユーザーと選んだ。
+
+- **シーンは1つだけで、試合の開始・終了では切り替えない**(試合の合間に見せたい情報があまり無く、途中で切り上げることも多いため、ユーザーとの相談で決定)。試合中と試合間が同じシーン(`RoomObsScenes.is_single`)なら、使い始めるときに1回だけ切り替える。手で別のシーンにしていても試合のたびに戻さない
+- 切り替えの決まりは大会(#566)と同じ: 部屋を作った・「続き」を選んだ時点で切り替え、選択を外したら普段のシーンへ戻す。OBSにシーンが無ければWARNINGを出して普段のシーンを使う。`OBS_SCENE_SWITCHING_ENABLED`が`false`なら切り替えない。大会専用だった`tournament_scenes.py`・`tournaments/obs_scenes.py`は、`room_scenes.py`・`obs_scenes.py`に改めて共用にした
+- 下の帯に出すのは、時計・何試合目か・14試合の自分の勝敗・勝ち数と負け数だけ。**他の参加者の名前・勝数・順位は出さず、JSON(`/api/arena/overlay`)にも入れない**(ユーザー要望)
+- **値は保存せず、集計表の勝利チーム(手入力優先)から読むたびに求める**(`arena/own_record.py`)。表を直せば配信画面も直る。勝敗が分からないラウンドは「–」で、勝ち数・負け数に数えない
+- **何試合目か**: 進行中の試合のラウンド。無ければ、試合の記録か勝利チームがある最後のラウンドの次。途中で切り上げた試合を手で確定したら、次のVS画面を待たずに次へ進む
+- **自分は誰か**: VS画面の自チームのスロット0は常に自分なので、これまでの試合でそこに一番多く出ている参加者にする。名前を読めなかったときのために`/arena?room=N`で選ぶこともでき(`arena_rooms.own_player_id`)、選んだ人は次の部屋でも引き継ぐ。分からない間は勝ち数・負け数を出さない
+- **OBS側**(2026-12-30に追加): シーン`アリーナ`に、下から`アリーナ 枠`(ブラウザ、1920x1080、`http://127.0.0.1:8000/overlay/arena`)・`画面`(左112・上16、1696x954)・`Switch音`・`音声オーバーレイ`。シーン名・ソース名は`room_scenes.py`の`ARENA_OBS_SCENES`、ゲームの位置は`web/arena_overlay_pages.py`の`GAME_AREA`と揃える
 
 ### 起動時の設定確認ゲート(`startup_gate.py`、Issue #379)
 
@@ -900,12 +912,13 @@ src/
     ├── state/              # 試合の状態遷移(バナー表示→ランクアニメ→確定→暗転→マッチング)の管理
     ├── database/           # SQLiteへの読み書き(db.py: 試合・ゴール等, startup_backup.py: 起動時の自動バックアップ(Issue #481), players.py: プレイヤーDB(Issue #517), tournaments.py: 大会・エントリー(Issue #518), room_members.py: 専用部屋のメンバー(Issue #528), participants.py: 試合ごとの出場者(Issue #529)・得点/アシストの結び付け(Issue #530), lineups.py: 大会の部屋の出場メンバーと交代(Issue #536), goal_sides.py: ゴールがどちらの得点か・ゴールの手直し(Issue #522), vs_screenshots.py: VS画面のスクリーンショットと試合の紐付け(Issue #525), arena.py: アリーナのシーズン・セッション(Issue #553), arena_rooms.py: アリーナの部屋と途中のセッション(Issue #569)・自動入力に使う試合の収集(Issue #570), arena_order.py: 並び順の観測データ(Issue #557))
     ├── obs_control.py      # obs-websocket経由のOBSシーン自動切り替え(Issue #83)
-    ├── tournament_scenes.py # 大会を選んでいる間だけ、大会用のOBSシーンを使う(Issue #566)
+    ├── room_scenes.py      # 大会・アリーナの部屋を選んでいる間だけ、専用のOBSシーンを使う(Issue #566/#571)
+    ├── obs_scenes.py       # 専用のOBSシーンの名前の組(どこにも依存しない)
     ├── manual_match.py     # 記録漏れ試合の手動追加の入力検証・挿入位置の判定(Issue #489、DB/Webに依存しない純粋な処理)
     ├── match_activity.py   # 試合の処理中かどうかの検知ループ→Webへの受け渡し(Issue #489)
     ├── players.py          # プレイヤーDBの入力の検証・名前の照合キー・最高ランクの並び順(Issue #517、DB/Webに依存しない純粋な処理)
     ├── tournaments/        # 大会(core.py: 入力の検証・出場スタイル・チームの合計(Issue #518、DB/Webに依存しない)。registry.py: 大会固有のコードの入口, zankyo_01/: 残響のHP制(Issue #522))
-    ├── arena/              # アリーナ(core.py: チーム分け・勝数と順位・レート計算・シーズンの期間の検証(Issue #553)・プレイヤーごとの戦績と相性(Issue #556)。auto_fill.py: 試合の記録からの勝利チームの判定(Issue #570)。order.py: 部屋での並び順の推定(Issue #557)。DB/Webに依存しない)
+    ├── arena/              # アリーナ(core.py: チーム分け・勝数と順位・レート計算・シーズンの期間の検証(Issue #553)・プレイヤーごとの戦績と相性(Issue #556)。auto_fill.py: 試合の記録からの勝利チームの判定(Issue #570)。own_record.py: 配信画面に出す自分の勝敗と何試合目か(Issue #571)。order.py: 部屋での並び順の推定(Issue #557)。DB/Webに依存しない)
     ├── participants.py     # VS画面で読んだ名前の出場者への割り当て(Issue #529)・得点/アシストの結び付け(Issue #530)(DB/Webに依存しない純粋な処理)
     ├── live_match.py       # 進行中の試合の内容の検知ループ→Webへの受け渡し(Issue #522)
     ├── lineups.py          # 大会の部屋の出場メンバーと交代の当てはめ・検証(Issue #536、DB/Webに依存しない純粋な処理)
@@ -915,7 +928,7 @@ src/
     ├── rank_warnings.py    # 手動入力されたランク値の矛盾検出(Issue #407、DB/Webに依存しない純粋な判定)
     ├── virtual_camera_status.py # OBS仮想カメラから実際の映像が届いているかの監視(Issue #470)
     ├── youtube_chat.py     # YouTube Liveチャット連動「次に潜る時間」検知(Issue #265)
-    └── web/                # 配信画面向けダッシュボード(server.py: FastAPIアプリ, player_pages.py: プレイヤー管理ページ, arena_pages.py: アリーナの集計ページ(Issue #554), arena_season_pages.py: アリーナのシーズン管理ページ(Issue #555), arena_data_pages.py: アリーナのデータページ(Issue #556), arena_order_pages.py: 並び順の推定ページ(Issue #557), tournament_pages.py: 大会一覧・大会ページ, room_setup_pages.py: 専用部屋の設定画面, room_link_pages.py: 出場者・得点/アシストを手で直す入力欄, room_lineup_pages.py: 大会の部屋の出場メンバーと交代, runner.py: 別スレッドでのuvicorn起動, templates/: Jinja2テンプレート, static/: CSS等の静的ファイル)
+    └── web/                # 配信画面向けダッシュボード(server.py: FastAPIアプリ, player_pages.py: プレイヤー管理ページ, arena_pages.py: アリーナの集計ページ(Issue #554), arena_season_pages.py: アリーナのシーズン管理ページ(Issue #555), arena_data_pages.py: アリーナのデータページ(Issue #556), arena_order_pages.py: 並び順の推定ページ(Issue #557), arena_overlay_pages.py: アリーナの配信画面の枠(Issue #571), tournament_pages.py: 大会一覧・大会ページ, room_setup_pages.py: 専用部屋の設定画面, room_link_pages.py: 出場者・得点/アシストを手で直す入力欄, room_lineup_pages.py: 大会の部屋の出場メンバーと交代, runner.py: 別スレッドでのuvicorn起動, templates/: Jinja2テンプレート, static/: CSS等の静的ファイル)
 ```
 
 - `detection/`は当面`banner.py` / `rank_ocr.py` / `motion.py` / `league_change.py` / `goal.py` / `match_end.py` / `matchmaking.py` / `vs_rank.py` / `team_color.py` / `virtual_camera.py` / `center_score.py` / `vs_name.py`のフラット構成とする。追加OCRなど将来の機能追加が必要になった段階で、その都度サブディレクトリに整理し直してよい(先回りして細分化しない)
