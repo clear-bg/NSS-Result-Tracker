@@ -1,11 +1,12 @@
-"""アリーナの配信画面の枠(/overlay/arena、Issue #571)。
+"""アリーナの配信画面の枠(/overlay/arena、Issue #571、見た目はIssue #578)。
 
 1920x1080の1枚のページで、OBSではこの上にゲーム画面を重ねる(位置はGAME_AREA。変えるときはOBS側も
-揃える)。下の帯に、時計・何試合目か・14試合の自分の勝敗・勝ち数と負け数を出す。見た目は
-モックアップ3案からユーザーと選んだ。
+揃える)。ゲームは左上に置き、右の列にロゴ・自分の順位・8人の勝利数の表、下の帯に何試合目か・
+14試合の自分の勝敗・勝ち数と負け数・時計を出す。見た目はモックアップでユーザーと決めた。
 
-- **他の参加者の名前・勝数・順位は出さない**(ユーザー要望)。JSONにも入れない
-- /adminでアリーナの部屋を選んでいる間だけ勝敗を出す(選んでいなければ帯の中身は時計だけ)。
+- **他の参加者の名前は出さない**(ユーザー要望)。JSONにも入れない。順位と勝利数は名前なしで出す
+- /adminでアリーナの部屋を選んでいる間だけ勝敗・順位を出す(選んでいなければロゴと時計だけ)。
+- ロゴの画像(static/local/arena_logo.png)は手元だけに置き、gitで管理しない。無ければ場所を空ける
   `?debug_bg=1`のときは最新のアリーナの部屋を出し、ゲームを置く位置に文字を入れる
 - `<body>`を差し替える他のウィジェットと違い、JSON(`/api/arena/overlay`)を1秒ごとに読んで値だけを
   書き換える(時計が動いているため)
@@ -25,8 +26,10 @@ from nss_tracker.config import get_room_type
 from nss_tracker.database import arena_rooms as arena_room_db
 
 # ゲーム画面を置く位置(左, 上, 幅, 高さ)
-GAME_AREA = (112, 16, 1696, 954)
+GAME_AREA = (0, 0, 1632, 918)
 REFRESH_INTERVAL_MS = 1000
+_LOGO = "local/arena_logo.png"
+_LOGO_PATH = Path(__file__).parent / "static" / _LOGO
 
 
 def _selected_room_id() -> Optional[int]:
@@ -47,6 +50,8 @@ def _state(conn: sqlite3.Connection, room_id: int) -> Optional[dict]:
         "cells": list(record.cells),
         "wins": record.wins if own_slot is not None else None,
         "losses": record.losses if own_slot is not None else None,
+        "rank": record.rank,
+        "standings": [{"rank": row.rank, "wins": row.wins, "own": row.is_own} for row in record.standings],
     }
 
 
@@ -80,6 +85,8 @@ def register_routes(
                 "api_url": "/api/arena/overlay" + ("?latest=1" if debug else ""),
                 "interval_ms": REFRESH_INTERVAL_MS,
                 "total": core.TOTAL_ROUNDS,
+                "players": core.SLOT_COUNT,
+                "logo_url": f"/static/{_LOGO}?v={static_asset_version(_LOGO)}" if _LOGO_PATH.is_file() else None,
                 "game": dict(zip(("left", "top", "width", "height"), GAME_AREA)),
                 "css_version": static_asset_version("overlay_arena.css"),
                 "js_version": static_asset_version("overlay_arena.js"),
