@@ -477,11 +477,11 @@ def _apply_live_corrections(
 def _publish_live_match(conn: sqlite3.Connection, machine: MatchStateMachine) -> None:
     """Issue #522: 進行中の試合の内容を、大会のページ・OBSウィジェット用にlive_matchへ渡す。
 
-    大会の部屋を選んでいるときだけ(部屋がまだ無い場合は、どの部屋のものか決められないため
-    渡さない)。出場者・得点者は、保存時と同じ決め方でこの時点の仮の割り当てをする。
+    大会・アリーナ(Issue #570)の部屋を選んでいるときだけ(部屋がまだ無い場合は、どの部屋の
+    ものか決められないため渡さない)。出場者・得点者は、保存時と同じ決め方でこの時点の仮の割り当てをする。
     """
     view = machine.live_view()
-    selection = private_room.get_tournament_selection()
+    selection = private_room.get_room_selection()
     if view is None or get_room_type() != "private" or selection is None or selection.room_id is None:
         live_match.clear()
         return

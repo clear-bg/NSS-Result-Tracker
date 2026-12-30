@@ -1,5 +1,7 @@
 // Issue #554: アリーナの集計ページ(/arena)と詳細ページ(/arena/sessions/N)の動き。
 // - ラウンドごとの勝利チームのボタン(- → Blue → Org → -)と、表の勝ち印・Win・Rankの出し直し
+// - アリーナの部屋では、試合の記録から決まる勝利チームを自動で入れる(Issue #570)。手で入れた
+//   ラウンド(data-manual)が優先で、無ければ自動の値(data-auto)。表に出すのはdata-winner
 // - 入力途中の内容をlocalStorageに残す(ページを閉じても14ラウンド分の入力が消えないように)
 // - 表を画像としてコピー・保存する(元のアプリと同じく2倍の解像度)
 // 勝数・順位の決め方はサーバー側(arena/core.py)と同じ。保存時はサーバーが計算し直す
@@ -45,10 +47,33 @@
       });
     };
 
-    var setWinner = function (button, winner) {
+    var manualOf = function (button) { return Number(button.dataset.manual) || 0; };
+    var autoOf = function (button) { return Number(button.dataset.auto) || 0; };
+
+    // 手で入れた値と自動の値から、ボタンの表示と送信する値を出し直す
+    var showButton = function (button) {
+      var manual = manualOf(button), winner = manual || autoOf(button);
       button.dataset.winner = String(winner);
       button.querySelector(".arena-round-btn-team").textContent = TEAM_LABELS[winner];
       form.elements["winner_" + button.dataset.round].value = String(winner);
+      form.elements["manual_" + button.dataset.round].value = String(manual);
+      var mark = button.querySelector(".arena-round-mark");
+      if (mark) {
+        mark.dataset.state = manual ? "manual" : button.dataset.state || "";
+        mark.textContent = { manual: "手入力", result: "自動", score: "スコア", check: "要確認" }[mark.dataset.state] || "";
+      }
+    };
+
+    var setWinner = function (button, manual) {
+      button.dataset.manual = String(manual);
+      showButton(button);
+    };
+
+    // 押すたびに 自動の値(無ければ空欄) → Blue → Org → 自動の値。自動と同じ値は飛ばす
+    var nextManual = function (button) {
+      var manual = manualOf(button), auto = autoOf(button);
+      if (!manual) return auto === 1 ? 2 : 1;
+      return manual === 1 && auto !== 2 ? 2 : 0;
     };
 
     var recalculate = function () {
@@ -92,7 +117,7 @@
       if (sending) { pending = true; return; }
       sending = true;
       var body = new URLSearchParams();
-      winners().forEach(function (winner, index) { body.set("winner_" + (index + 1), String(winner)); });
+      buttons.forEach(function (button) { body.set("manual_" + button.dataset.round, button.dataset.manual); });
       body.set("held_at", document.getElementById("arena-held-at").value);
       body.set("memo", document.getElementById("arena-memo").value);
       fetch("/arena/rooms/" + roomId + "/draft", { method: "POST", body: body, keepalive: true }).then(
@@ -119,6 +144,7 @@
       locked = false;
       recalculate();
       checkNames();
+      if (roomId) showNotes();
       saveDraft();
     };
 
@@ -138,9 +164,9 @@
     } catch (error) { /* 壊れた下書きは無視する */ }
 
     buttons.forEach(function (button) {
-      setWinner(button, Number(button.dataset.winner) || 0);
+      showButton(button);
       button.addEventListener("click", function () {
-        setWinner(button, ((Number(button.dataset.winner) || 0) + 1) % 3);
+        setWinner(button, nextManual(button));
         changed();
       });
     });
@@ -149,6 +175,60 @@
       buttons.forEach(function (button) { setWinner(button, 0); });
       changed();
     });
+
+    // Issue #570: 自動の値を反映する。手で入れたラウンド・名前・メモ等の入力には触らない
+    if (roomId) {
+      var liveEl = document.getElementById("arena-auto-live");
+      var liveText = document.getElementById("arena-auto-live-text");
+      var confirmButton = document.getElementById("arena-auto-confirm");
+      var notesEl = document.getElementById("arena-auto-notes");
+      var autoData = null;
+
+      var showNotes = function () {
+        var notes = autoData.notices.slice();
+        autoData.rounds.forEach(function (fill, index) {
+          if (fill.note && !manualOf(buttons[index])) notes.push("R" + (index + 1) + ": " + fill.note);
+        });
+        notesEl.textContent = "";
+        notes.forEach(function (note) {
+          var item = document.createElement("li");
+          item.textContent = note;
+          notesEl.appendChild(item);
+        });
+        var live = autoData.live;
+        liveEl.hidden = !live;
+        liveText.textContent = live ? live.text : "";
+        var winner = live ? live.winner : 0;
+        confirmButton.hidden = !winner || manualOf(buttons[live.round - 1]) === winner;
+        confirmButton.textContent = winner ? "R" + live.round + "を" + (winner === 1 ? "青" : "オレンジ") + "の勝ちにする" : "";
+      };
+
+      var applyAuto = function (data) {
+        var text = JSON.stringify(data);
+        if (text === JSON.stringify(autoData)) return;
+        autoData = data;
+        buttons.forEach(function (button, index) {
+          button.dataset.auto = String(data.rounds[index].winner);
+          button.dataset.state = data.rounds[index].state || "";
+          showButton(button);
+        });
+        showNotes();
+        recalculate();
+      };
+
+      confirmButton.addEventListener("click", function () {
+        setWinner(buttons[autoData.live.round - 1], autoData.live.winner);
+        changed();
+      });
+
+      applyAuto(JSON.parse(document.getElementById("arena-auto-data").textContent));
+      setInterval(function () {
+        fetch("/api/arena/rooms/" + roomId + "/auto")
+          .then(function (response) { return response.ok ? response.json() : null; })
+          .then(function (data) { if (data) applyAuto(data); })
+          .catch(function () { /* 読めなければ今の表示のまま、次の回で読み直す */ });
+      }, 2000);
+    }
 
     nameInputs.forEach(function (input) {
       input.addEventListener("focus", function () { lastFocused = input; });

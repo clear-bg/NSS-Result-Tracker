@@ -1041,3 +1041,50 @@ h2 {
 .arena-order-to-room {
     text-decoration: none;
 }
+
+/* Issue #570: 自動入力の印(ラウンドのボタンの下)と、埋められなかった理由。表の見た目は変えない */
+.arena-rounds-auto {
+    margin-bottom: 20px;
+}
+
+.arena-rounds-auto .arena-round-btn {
+    position: relative;
+}
+
+.arena-round-mark {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    margin-top: 4px;
+    font-size: 10px;
+    line-height: 1;
+    text-align: center;
+    white-space: nowrap;
+    color: #666;
+}
+
+.arena-round-mark[data-state="result"] {
+    color: #1e7a34;
+}
+
+.arena-round-mark[data-state="score"] {
+    color: #9a5b00;
+}
+
+.arena-round-mark[data-state="check"] {
+    color: #b3261e;
+    font-weight: 700;
+}
+
+.arena-auto-live {
+    margin: 0 0 8px;
+    font-size: 13px;
+}
+
+.arena-auto-notes {
+    margin: 0 0 12px;
+    padding-left: 20px;
+    font-size: 12px;
+    color: #555;
+}

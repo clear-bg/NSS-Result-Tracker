@@ -13,6 +13,11 @@
 - `discarded_at`は「記録しない」にした時刻。途中でやめたセッションを、途中の一覧・/adminの
   「続き」に出し続けないためのもの(部屋・試合の記録は残る)
 
+**勝利チームの自動入力(Issue #570)**: `arena_room_rounds`に持つのは**手で入れた値だけ**。試合の
+記録から決まる値は保存せず、読むたびに求める(`arena/auto_fill.py`)。手で入れた値を優先し、
+手で空欄に戻したラウンドは自動の値に戻る。まだDBに無い進行中の試合は`live_match`から読む
+(`fetch_live_fill`。最後のラウンドを途中で切り上げると次のVS画面が来るまで記録されないため)。
+
 `arena_rooms`に行がある部屋がアリーナの部屋。普通の専用部屋を探すSQLは`NOT_ARENA_SQL`で除く。
 スキーマの作成はdb.connect()がensure_schema()を呼んで行う。このモジュールはdb.pyを
 importしない(循環importを避けるため)。
@@ -24,7 +29,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional, Sequence
 
-from nss_tracker.arena import core
+from nss_tracker import live_match
+from nss_tracker.arena import auto_fill, core
 from nss_tracker.arena.core import ArenaInputError
 from nss_tracker.database import arena as arena_db
 from nss_tracker.database import room_members as room_member_db
@@ -46,7 +52,7 @@ CREATE TABLE IF NOT EXISTS arena_rooms (
 CREATE TABLE IF NOT EXISTS arena_room_rounds (
     private_room_id INTEGER NOT NULL REFERENCES arena_rooms(private_room_id),
     round_no INTEGER NOT NULL CHECK (round_no BETWEEN 1 AND 14),
-    winning_team INTEGER NOT NULL CHECK (winning_team IN (1, 2)),  -- 1=青、2=オレンジ
+    winning_team INTEGER NOT NULL CHECK (winning_team IN (1, 2)),  -- 手で入れた勝利チーム。1=青、2=オレンジ
     PRIMARY KEY (private_room_id, round_no)
 );
 """
@@ -69,9 +75,15 @@ class ArenaRoom:
     memo: str
     session_id: Optional[int]
     discarded: bool
-    winners: tuple[int, ...]  # 1ラウンド目から順の勝利チーム(0=未入力)
+    manual_winners: tuple[int, ...]  # 1ラウンド目から順の、手で入れた勝利チーム(0=入れていない)
+    auto: auto_fill.AutoFill  # 試合の記録から決まる勝利チーム(Issue #570)
     match_count: int  # 部屋の記録対象の試合の数(途中で切り上げた試合を含む)
     last_match_at: Optional[datetime]
+
+    @property
+    def winners(self) -> tuple[int, ...]:
+        """1ラウンド目から順の勝利チーム(0=空欄)。手で入れた値を優先する。"""
+        return tuple(manual or auto for manual, auto in zip(self.manual_winners, self.auto.winners))
 
     @property
     def filled_rounds(self) -> int:
@@ -79,10 +91,15 @@ class ArenaRoom:
 
     @property
     def is_finished(self) -> bool:
-        """14試合を終えたか(保存済み、14ラウンドが埋まった、部屋の試合が14件以上のどれか)。"""
+        """14試合を終えたか。
+
+        保存済み、14ラウンドが埋まった、14ラウンド目の試合が記録された、部屋の試合が14件以上の
+        どれか(14ラウンド目を見るのは、途中に記録されなかった試合があっても分かるように、Issue #570)。
+        """
         return (
             self.session_id is not None
             or self.filled_rounds == core.TOTAL_ROUNDS
+            or self.auto.last_round == core.TOTAL_ROUNDS
             or self.match_count >= core.TOTAL_ROUNDS
         )
 
@@ -93,6 +110,64 @@ _SELECT = """
            (SELECT MAX(m.detected_at) FROM matches m WHERE m.private_room_id = r.id AND m.excluded = 0) AS last_match_at
     FROM arena_rooms a JOIN private_rooms r ON r.id = a.private_room_id
 """
+
+
+def _slots(conn: sqlite3.Connection, room_id: int) -> dict[int, int]:
+    """参加者のプレイヤーID→アリーナの並び順(0始まり)。"""
+    members = room_member_db.fetch_room_members(conn, room_id)
+    return {member.player_id: slot for slot, member in enumerate(members[: core.SLOT_COUNT])}
+
+
+def _room_matches(conn: sqlite3.Connection, room_id: int) -> list[auto_fill.RoomMatch]:
+    """部屋の記録対象の試合を、勝利チームの判定に使う形で古い順に返す。"""
+    slots = _slots(conn, room_id)
+    sides: dict[tuple[int, str], set[int]] = {}
+    for row in conn.execute(
+        "SELECT p.match_id, p.side, p.player_id FROM match_participants p JOIN matches m ON m.id = p.match_id "
+        "WHERE m.private_room_id = ? AND m.excluded = 0",
+        (room_id,),
+    ):
+        if row["player_id"] in slots:
+            sides.setdefault((row["match_id"], row["side"]), set()).add(slots[row["player_id"]])
+    return [
+        auto_fill.RoomMatch(
+            label=f"{datetime.fromisoformat(row['detected_at']):%H:%M}に記録した試合",
+            mine=frozenset(sides.get((row["id"], "mine"), ())),
+            opponent=frozenset(sides.get((row["id"], "opponent"), ())),
+            winner_side={"win": "mine", "lose": "opponent"}.get(row["result"]),
+            interrupted=bool(row["interrupted"]),
+            score=(row["score_mine"], row["score_opponent"]) if row["score_mine"] is not None else None,
+        )
+        for row in conn.execute(
+            "SELECT id, result, interrupted, score_mine, score_opponent, detected_at FROM matches "
+            "WHERE private_room_id = ? AND excluded = 0 ORDER BY id",
+            (room_id,),
+        )
+    ]
+
+
+def fetch_live_fill(conn: sqlite3.Connection, room_id: int) -> Optional[auto_fill.LiveFill]:
+    """この部屋の進行中の試合が何ラウンド目で、どちらがリードしているか(Issue #570)。無ければNone。"""
+    # 保存の途中で「記録済み」と「進行中」に同じ試合が二重に出ないよう、lockを取って読む
+    with live_match.lock:
+        live = live_match.get()
+        if live is None or live.room_id != room_id:
+            return None
+        matches = _room_matches(conn, room_id)
+    slots = _slots(conn, room_id)
+    sides: dict[str, set[int]] = {"mine": set(), "opponent": set()}
+    for (side, _slot), player_id in live.participants.items():
+        if player_id in slots:
+            sides[side].add(slots[player_id])
+    # ゴールが無いうちはスコアの表示が出ないため0-0。ゴールがあるのに読めていなければ分からない
+    score = live.score if live.score is not None else None if live.goals else (0, 0)
+    winner_side = None
+    if score is not None and score[0] != score[1]:
+        winner_side = "mine" if score[0] > score[1] else "opponent"
+    return auto_fill.fill_live(
+        matches,
+        auto_fill.RoomMatch("進行中の試合", frozenset(sides["mine"]), frozenset(sides["opponent"]), winner_side, True, score),
+    )
 
 
 def _from_row(conn: sqlite3.Connection, row: sqlite3.Row) -> ArenaRoom:
@@ -109,7 +184,8 @@ def _from_row(conn: sqlite3.Connection, row: sqlite3.Row) -> ArenaRoom:
         memo=row["memo"] or "",
         session_id=row["session_id"],
         discarded=row["discarded_at"] is not None,
-        winners=tuple(winners),
+        manual_winners=tuple(winners),
+        auto=auto_fill.fill_rounds(_room_matches(conn, row["private_room_id"])),
         match_count=row["match_count"],
         last_match_at=datetime.fromisoformat(row["last_match_at"]) if row["last_match_at"] else None,
     )
@@ -161,7 +237,10 @@ def _editable_room(conn: sqlite3.Connection, room_id: int) -> ArenaRoom:
 def save_draft(
     conn: sqlite3.Connection, room_id: int, winners: Sequence[int], held_at: Optional[datetime], memo: str
 ) -> None:
-    """途中の内容を保存する。held_atがNoneなら開催日時は変えない。保存済みの部屋はArenaInputError。"""
+    """途中の内容を保存する。winnersは手で入れた勝利チームだけ(0=入れていない、Issue #570)。
+
+    held_atがNoneなら開催日時は変えない。保存済みの部屋はArenaInputError。
+    """
     _editable_room(conn, room_id)
     if len(winners) != core.TOTAL_ROUNDS or any(winner not in (0, core.BLUE, core.ORANGE) for winner in winners):
         raise ArenaInputError("勝利チームの値が正しくありません")
@@ -178,10 +257,20 @@ def save_draft(
 
 
 def save_as_session(
-    conn: sqlite3.Connection, room_id: int, season_id: int, held_at: datetime, winners: Sequence[int], memo: str
+    conn: sqlite3.Connection,
+    room_id: int,
+    season_id: int,
+    held_at: datetime,
+    winners: Sequence[int],
+    memo: str,
+    manual_winners: Optional[Sequence[int]] = None,
 ) -> int:
-    """部屋のセッションを保存してarena_sessions.idを返す。参加者は部屋のメンバーの並び順。"""
-    save_draft(conn, room_id, winners, held_at, memo)
+    """部屋のセッションを保存してarena_sessions.idを返す。参加者は部屋のメンバーの並び順。
+
+    winnersは画面に出ていた14ラウンドの勝利チーム、manual_winnersはそのうち手で入れたもの
+    (Noneならすべて手で入れたものとして扱う)。
+    """
+    save_draft(conn, room_id, winners if manual_winners is None else manual_winners, held_at, memo)
     members = room_member_db.fetch_room_members(conn, room_id)
     check_member_count(len(members))
     session_id = arena_db.save_session(
