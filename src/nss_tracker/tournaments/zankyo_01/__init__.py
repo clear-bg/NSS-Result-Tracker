@@ -2,6 +2,7 @@
 
 - rules.py: HPの計算(DB/Webに依存しない)。主催者に確認する点と仮の解釈もここ
 - store.py: 独自テーブル(アイテム等の手入力)と、部屋の試合を集める処理
+- practice.py: 練習の部屋の集計と「練習を終わる」の状態(Issue #582)
 - pages.py: HP・アイテム入力のページとOBSウィジェット
 
 ルールの原文の要約と、主催者に確認する点はdocs/tournaments/zankyo_01.md。
@@ -13,15 +14,11 @@ from nss_tracker.tournaments.zankyo_01.store import CODE, ensure_schema, on_matc
 
 OVERLAY_LABELS = {
     "/overlay/zankyo_01/hp": "残響 HP",
-    "/overlay/zankyo_01/match": "残響 配信の枠(試合中)",
-    "/overlay/zankyo_01/between": "残響 配信の枠(試合間)",
+    "/overlay/zankyo_01/frame": "残響 配信の枠",
 }
-# OBS側のシーン・ソースの名前(Issue #566)。OBSで名前を変えたらここも揃える
-OBS_SCENES = RoomObsScenes(
-    in_match="残響_試合中",
-    between_matches="残響_試合間",
-    browser_sources=("残響 枠(試合中)", "残響 枠(試合間)"),
-)
+# OBS側のシーン・ソースの名前(Issue #566)。OBSで名前を変えたらここも揃える。
+# シーンは1つだけで、試合の開始・終了では切り替えない(Issue #582)
+OBS_SCENES = RoomObsScenes(in_match="残響", between_matches="残響", browser_sources=("残響 枠",))
 ADMIN_LINKS = (("/tournaments/zankyo_01/hp", "残響 HP・アイテム入力"),)
 
 
