@@ -1,7 +1,7 @@
 {# Issue #528: 専用部屋のメンバーの入力欄。部屋の設定画面(/private-rooms/new)と部屋のページの
    メンバー編集で使う。外側の<form>の中に置く。必要な値: member_rows, name_lookup
    照合の状態と「部屋を作成すると」の一覧は下のスクリプトが入力のたびに出し直す #}
-<div class="rm-members" id="rm-members">
+<div class="rm-members{% if arena_members %} rm-members-fixed{% endif %}" id="rm-members">
   <div class="rm-table">
     <div class="rm-row rm-head"><span>#</span><span>プレイヤー名</span><span></span><span>名前と同じ</span><span>ゲーム内の名前</span><span></span></div>
     <div class="rm-rows">

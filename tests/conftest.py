@@ -49,6 +49,8 @@ def _reset_private_room_state(monkeypatch):
     monkeypatch.setattr("nss_tracker.private_room._auto_switched_at", None)
     # Issue #519: /adminで選んだ大会の部屋
     monkeypatch.setattr("nss_tracker.private_room._tournament_selection", None)
+    # Issue #569: アリーナの部屋の選択も同じ
+    monkeypatch.setattr("nss_tracker.private_room._arena_selection", None)
     # Issue #528: 部屋の設定画面で作った部屋
     monkeypatch.setattr("nss_tracker.private_room._active_room_id", None)
 

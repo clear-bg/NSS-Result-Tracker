@@ -66,6 +66,7 @@ from nss_tracker.config import (
     get_youtube_chat_dive_time_enabled,
 )
 from nss_tracker.database import db
+from nss_tracker.database import arena_rooms as arena_room_db
 from nss_tracker.database import goal_sides as goal_side_db
 from nss_tracker.database import participants as participant_db
 from nss_tracker.database.startup_backup import backup_on_startup
@@ -513,6 +514,26 @@ def _publish_live_match(conn: sqlite3.Connection, machine: MatchStateMachine) ->
     )
 
 
+def _handle_ranked_match(conn: sqlite3.Connection) -> None:
+    """ランクを賭けた試合を検知したときの、専用部屋の設定の扱い(Issue #506/#569)。
+
+    普段は野良へ自動で切り替える。ただしアリーナの14試合が終わっていない間は、途中で野良に
+    行くことはなく誤検知と考えられるため、WARNINGを出すだけで設定も部屋も変えない
+    (ユーザーとの相談で決定)。
+    """
+    selection = private_room.get_arena_selection()
+    if get_room_type() == "private" and selection is not None:
+        room = arena_room_db.fetch_room(conn, selection.room_id) if selection.room_id is not None else None
+        if room is None or not room.is_finished:
+            logger.warning(
+                "アリーナの途中(記録済み%d試合)にランクを賭けた試合を検知しました。誤検知の可能性があるため、"
+                "野良へは切り替えません(本当に野良で遊んでいる場合は/adminで切り替えてください)",
+                room.match_count if room is not None else 0,
+            )
+            return
+    private_room.notify_ranked_match(now_jst())
+
+
 def _record_vs_screen_event(conn: sqlite3.Connection, session_id: Optional[int], event: VsScreenEvent) -> None:
     """VS画面確定を検知した瞬間に、対戦相手ランク比較ウィジェット用のスナップショットを即書き込む(Issue #145)。
 
@@ -801,7 +822,7 @@ def run(
                     and vs_screen_event.mine_ranks
                     and vs_screen_event.mine_ranks[0].tier is not None
                 ):
-                    private_room.notify_ranked_match(now_jst())
+                    _handle_ranked_match(conn)
 
                 if live_changed:
                     prev_live_version = machine.live_version

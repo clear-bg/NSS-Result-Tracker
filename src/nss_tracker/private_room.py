@@ -25,6 +25,11 @@ Issue #519: 大会の練習・本番の部屋は、/adminで選んだ内容(大�
 選び直したときは同じ部屋の続きが既定になる)。新しい部屋を選んでいた場合は、最初の
 試合で作った部屋を選択に書き戻し、以後はその部屋の続きとして記録する。
 
+Issue #569: アリーナの部屋も同じ考え方で持つ(`ArenaSelection`)。大会とアリーナは同時には
+選べない。大会と違い、野良へ自動で切り替えたらアリーナの選択は忘れる。14試合が終わる前に
+ランクを賭けた試合を検知した場合は、切り替え自体をしない(main.pyの`_handle_ranked_match`。
+アリーナの途中で野良に行くことはなく、誤検知と考えられるため、ユーザーとの相談で決定)。
+
 `detection_pause.py`・`match_activity.py`と同じ「DBを経由しない一過性のインメモリ状態」
 パターンで、プロセス起動のたびにリセットされる(起動ごとに新しい部屋から始まるため、
 起動をまたいで持ち越す必要が無い)。書き込み(メインループ・uvicornのスレッドプール)と
@@ -35,7 +40,7 @@ import logging
 import threading
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Union
 
 from nss_tracker.config import get_room_type, set_room_type
 
@@ -57,7 +62,17 @@ class TournamentSelection:
     room_id: Optional[int] = None
 
 
+@dataclass(frozen=True)
+class ArenaSelection:
+    """/adminで選んだアリーナの部屋(Issue #569)。room_idがNoneなら新しい部屋を作る。"""
+
+    room_id: Optional[int] = None
+
+
+RoomSelection = Union[TournamentSelection, ArenaSelection]
+
 _tournament_selection: Optional[TournamentSelection] = None
+_arena_selection: Optional[ArenaSelection] = None
 
 
 def request_new_room() -> bool:
@@ -108,10 +123,12 @@ def notify_ranked_match(now: datetime) -> bool:
     """ランクを賭けた試合を検知したことを伝える。設定を自動で野良へ切り替えたらTrueを返す。
 
     設定に関わらず新しい部屋の要求を立てる(野良へ正しく切り替えてあった場合も、
-    次に専用部屋で遊ぶときは別の部屋として始まるようにするため)。
+    次に専用部屋で遊ぶときは別の部屋として始まるようにするため)。アリーナの選択は忘れる(Issue #569)。
     """
-    global _auto_switched_at
+    global _auto_switched_at, _arena_selection
     request_new_room()
+    with _lock:
+        _arena_selection = None
     if get_room_type() != "private":
         return False
     set_room_type("random")
@@ -143,18 +160,45 @@ def get_tournament_selection() -> Optional[TournamentSelection]:
         return _tournament_selection
 
 
-def set_tournament_selection(selection: Optional[TournamentSelection]) -> None:
-    """大会の部屋の選択を変える。大会から普通の専用部屋に戻したときは新しい部屋の要求を立てる。
-
-    普通の専用部屋は「同じ起動の中で最後に普通の専用部屋の試合が入った部屋」に入るため、
-    大会の前に遊んでいた部屋へ戻ってしまわないようにする。
-    """
-    global _tournament_selection
+def get_arena_selection() -> Optional[ArenaSelection]:
+    """/adminで選んだアリーナの部屋。アリーナを選んでいなければNone(Issue #569)。"""
     with _lock:
-        previous = _tournament_selection
-        _tournament_selection = selection
+        return _arena_selection
+
+
+def get_room_selection() -> Optional[RoomSelection]:
+    """/adminで選んだ大会またはアリーナの部屋。普通の専用部屋を選んでいればNone。"""
+    with _lock:
+        return _tournament_selection or _arena_selection
+
+
+def set_room_selection(selection: Optional[RoomSelection]) -> None:
+    """大会・アリーナの部屋の選択を変える(Noneなら普通の専用部屋)。
+
+    大会・アリーナから普通の専用部屋に戻したときは新しい部屋の要求を立てる。普通の専用部屋は
+    「同じ起動の中で最後に普通の専用部屋の試合が入った部屋」に入るため、大会・アリーナの前に
+    遊んでいた部屋へ戻ってしまわないようにする。
+    """
+    global _tournament_selection, _arena_selection
+    with _lock:
+        previous = _tournament_selection or _arena_selection
+        _tournament_selection = selection if isinstance(selection, TournamentSelection) else None
+        _arena_selection = selection if isinstance(selection, ArenaSelection) else None
     if previous is not None and selection is None:
         request_new_room()
+
+
+def set_tournament_selection(selection: Optional[TournamentSelection]) -> None:
+    """大会の部屋の選択を変える(set_room_selection参照)。"""
+    set_room_selection(selection)
+
+
+def bind_arena_room(room_id: int) -> None:
+    """新しく作ったアリーナの部屋を選択に書き戻す(以後はその部屋の続きとして記録する)。"""
+    global _arena_selection
+    with _lock:
+        if _arena_selection is not None and _arena_selection.room_id is None:
+            _arena_selection = ArenaSelection(room_id)
 
 
 def bind_tournament_room(room_id: int) -> None:
