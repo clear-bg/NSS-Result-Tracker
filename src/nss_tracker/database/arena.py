@@ -244,15 +244,9 @@ class ArenaSession:
         return SessionResult(self.id, self.held_at, {player.player_id: player.wins for player in self.players})
 
 
-def save_session(
-    conn: sqlite3.Connection,
-    season_id: int,
-    held_at: datetime,
-    player_ids: Sequence[Optional[int]],
-    winners: Sequence[int],
-    memo: str = "",
-) -> int:
-    """セッションを保存してIDを返す。`player_ids`はスロット順の8人、`winners`は14ラウンド分。"""
+def _check_session(
+    conn: sqlite3.Connection, season_id: int, player_ids: Sequence[Optional[int]], winners: Sequence[int]
+) -> None:
     core.validate_session(player_ids, winners)
     if fetch_season(conn, season_id) is None:
         raise ArenaInputError("記録先のシーズンが見つかりません")
@@ -264,6 +258,31 @@ def save_session(
     }
     if len(known) != len(player_ids):
         raise ArenaInputError("プレイヤーDBに無いプレイヤーが含まれています")
+
+
+def _insert_details(
+    conn: sqlite3.Connection, session_id: int, player_ids: Sequence[Optional[int]], winners: Sequence[int]
+) -> None:
+    conn.executemany(
+        "INSERT INTO arena_session_players (session_id, slot, player_id) VALUES (?, ?, ?)",
+        [(session_id, slot, player_id) for slot, player_id in enumerate(player_ids)],
+    )
+    conn.executemany(
+        "INSERT INTO arena_rounds (session_id, round_no, winning_team) VALUES (?, ?, ?)",
+        [(session_id, index + 1, winner) for index, winner in enumerate(winners)],
+    )
+
+
+def save_session(
+    conn: sqlite3.Connection,
+    season_id: int,
+    held_at: datetime,
+    player_ids: Sequence[Optional[int]],
+    winners: Sequence[int],
+    memo: str = "",
+) -> int:
+    """セッションを保存してIDを返す。`player_ids`はスロット順の8人、`winners`は14ラウンド分。"""
+    _check_session(conn, season_id, player_ids, winners)
     now = now_jst().isoformat()
     with conn:
         cursor = conn.execute(
@@ -271,14 +290,7 @@ def save_session(
             (season_id, held_at.isoformat(), memo.strip() or None, now, now),
         )
         session_id = cursor.lastrowid
-        conn.executemany(
-            "INSERT INTO arena_session_players (session_id, slot, player_id) VALUES (?, ?, ?)",
-            [(session_id, slot, player_id) for slot, player_id in enumerate(player_ids)],
-        )
-        conn.executemany(
-            "INSERT INTO arena_rounds (session_id, round_no, winning_team) VALUES (?, ?, ?)",
-            [(session_id, index + 1, winner) for index, winner in enumerate(winners)],
-        )
+        _insert_details(conn, session_id, player_ids, winners)
     logger.info("アリーナのセッションを保存しました: id=%d season_id=%d held_at=%s", session_id, season_id, held_at)
     return session_id
 
@@ -342,6 +354,58 @@ def update_session_memo(conn: sqlite3.Connection, session_id: int, memo: str) ->
         )
     if cursor.rowcount == 0:
         raise ValueError(f"arena_sessions.id={session_id} が見つかりません")
+
+
+def update_session(
+    conn: sqlite3.Connection,
+    session_id: int,
+    season_id: int,
+    held_at: datetime,
+    player_ids: Sequence[Optional[int]],
+    winners: Sequence[int],
+) -> None:
+    """保存した回の参加者・勝利チーム・開催日時・記録先を直す(Issue #580)。
+
+    アリーナの部屋から保存した回では、参加者は直せない(部屋のメンバーと食い違うため、ユーザーとの
+    相談で決定)。部屋に残っている勝利チーム・開催日時も同じ内容に揃える(配信画面の枠は部屋の
+    値を出しており、削除すると部屋の途中の状態に戻るため)。
+    """
+    before = fetch_session(conn, session_id)
+    if before is None:
+        raise ValueError(f"arena_sessions.id={session_id} が見つかりません")
+    _check_session(conn, season_id, player_ids, winners)
+    room = conn.execute("SELECT private_room_id FROM arena_rooms WHERE session_id = ?", (session_id,)).fetchone()
+    before_ids = [player.player_id for player in before.players]
+    if room is not None and list(player_ids) != before_ids:
+        raise ArenaInputError("アリーナの部屋から保存した回の名前は直せません")
+    now = now_jst().isoformat()
+    with conn:
+        conn.execute(
+            "UPDATE arena_sessions SET season_id = ?, held_at = ?, updated_at = ? WHERE id = ?",
+            (season_id, held_at.isoformat(), now, session_id),
+        )
+        conn.execute("DELETE FROM arena_session_players WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM arena_rounds WHERE session_id = ?", (session_id,))
+        _insert_details(conn, session_id, player_ids, winners)
+        if room is not None:
+            conn.execute(
+                "UPDATE arena_rooms SET held_at = ?, updated_at = ? WHERE private_room_id = ?",
+                (held_at.isoformat(), now, room[0]),
+            )
+            conn.execute("DELETE FROM arena_room_rounds WHERE private_room_id = ?", (room[0],))
+            conn.executemany(
+                "INSERT INTO arena_room_rounds (private_room_id, round_no, winning_team) VALUES (?, ?, ?)",
+                [(room[0], index + 1, winner) for index, winner in enumerate(winners)],
+            )
+    # 後から追えるよう、直す前の内容を残す(delete_sessionと同じ考え方)
+    logger.info(
+        "アリーナのセッションを直しました: id=%d (直す前: season_id=%d held_at=%s players=%s winners=%s)",
+        session_id,
+        before.season_id,
+        before.held_at,
+        before_ids,
+        list(before.winners),
+    )
 
 
 def delete_session(conn: sqlite3.Connection, session_id: int) -> None:

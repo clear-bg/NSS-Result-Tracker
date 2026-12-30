@@ -1098,3 +1098,40 @@ h2 {
     margin: 0 0 14px;
     font-size: 13px;
 }
+
+/* Issue #580: 保存前の確認(未登録の名前・同じ回の二重登録)と、回を直すページへのリンク */
+.arena-confirm {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px 14px;
+    border: 1px solid #e0b252;
+    border-radius: 6px;
+    background: #fffaf0;
+    font-size: 13px;
+}
+
+.arena-confirm p,
+.arena-confirm ul {
+    margin: 0;
+}
+
+.arena-confirm-names {
+    border-collapse: collapse;
+}
+
+.arena-confirm-names th,
+.arena-confirm-names td {
+    padding: 4px 14px 4px 0;
+    text-align: left;
+}
+
+.arena-confirm-names select {
+    font: inherit;
+    padding: 4px 6px;
+}
+
+.arena-edit-link {
+    text-decoration: none;
+}

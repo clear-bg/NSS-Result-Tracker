@@ -7,8 +7,8 @@ NSS-Order-Estimatorの「アリーナ集計」タブを移したもの。OBSに�
   履歴)はこのリポジトリの他のページに合わせる(ユーザーとの相談で決定)
 - 表の勝ち印・Win・Rankは、ラウンドごとの勝利チームのボタンを押すたびにブラウザ(`static/arena.js`)
   で出し直す。サーバーは保存時に同じ計算(`arena.core`)をやり直す
-- プレイヤー名はプレイヤーDB(/players)の名前かエイリアスで入力する。未登録の名前があれば保存しない
-  (元と同じ。プレイヤーの追加は/playersで行う)
+- プレイヤー名はプレイヤーDB(/players)の名前かエイリアスで入力する。未登録の名前は、保存する前の
+  確認で追加するかエイリアスにするかを選ぶ(Issue #580、arena_entry.py)
 - 保存後は、保存した内容を表に出したままにする(元と同じ。保存してから画像をコピーできるように)。
   そのまま二重に保存しないよう、内容を変えるまで保存ボタンは押せない
 - 入力の途中の内容はブラウザのlocalStorageに残す(1セッションは1時間ほどかかり、途中で
@@ -28,11 +28,13 @@ Issue #570: アリーナの部屋では、試合の記録から決まる勝利�
 
 Issue #571: 配信画面の枠(/overlay/arena)に勝敗を出す「自分」を、部屋の入力ページで選べる。
 普段は自動で決まり、名前を読めなかったときだけ選ぶ想定。
+
+Issue #580: 保存した回は/arena/sessions/{id}/editで後から直せる(入力ページと同じ表を使う)。
+アリーナの部屋から保存した回は、名前だけは直せない。
 """
 
 import logging
 import sqlite3
-from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -48,22 +50,28 @@ from nss_tracker.database import arena as arena_db
 from nss_tracker.database import arena_rooms as arena_room_db
 from nss_tracker.database import players as player_db
 from nss_tracker.database import room_members as room_member_db
-from nss_tracker.timeutil import JST, now_jst
-from nss_tracker.web import arena_data_pages, arena_order_pages, arena_overlay_pages, arena_season_pages
+from nss_tracker.timeutil import now_jst
+from nss_tracker.web import (
+    arena_data_pages,
+    arena_entry,
+    arena_order_pages,
+    arena_overlay_pages,
+    arena_season_pages,
+)
+from nss_tracker.web.arena_entry import HELD_AT_FORMAT, ROUNDS, Confirmation, parse_held_at, parse_winners
 
 _logger = logging.getLogger("nss_tracker.web")
 
-_ROUNDS = tuple(range(1, core.TOTAL_ROUNDS + 1))
 _SLOTS = tuple(range(core.SLOT_COUNT))
 # 行ごとのチーム(スロット → 1ラウンド目から順のチーム)。表の背景色に使う
-_TEAMS_BY_SLOT = tuple(tuple(core.team_of(round_no, slot) for round_no in _ROUNDS) for slot in _SLOTS)
+_TEAMS_BY_SLOT = tuple(tuple(core.team_of(round_no, slot) for round_no in ROUNDS) for slot in _SLOTS)
 _STATUS_MESSAGES = {
     "saved": "結果を保存しました。",
+    "edited": "この回を直しました。",
     "deleted": "セッションを削除しました。",
     "memo_saved": "メモを保存しました。",
     "discarded": "途中のセッションを「記録しない」にしました。",
 }
-_HELD_AT_FORMAT = "%Y-%m-%dT%H:%M"
 
 
 def _summary(session: arena_db.ArenaSession) -> str:
@@ -119,31 +127,6 @@ def _auto_payload(room: arena_room_db.ArenaRoom, live: Optional[auto_fill.LiveFi
     }
 
 
-def _parse_held_at(text: str) -> datetime:
-    try:
-        return datetime.strptime(text, _HELD_AT_FORMAT).replace(tzinfo=JST)
-    except ValueError:
-        raise ArenaInputError("開催日時を入力してください") from None
-
-
-def _parse_winners(values: list[str]) -> list[int]:
-    winners = []
-    for value in values:
-        winners.append(int(value) if value in ("1", "2") else 0)
-    return winners
-
-
-def _resolve_players(conn: sqlite3.Connection, names: list[str]) -> list[int]:
-    """入力した8人の名前をプレイヤーDBのIDにする。空欄・未登録があればArenaInputError。"""
-    if any(not name for name in names):
-        raise ArenaInputError(f"プレイヤーを{core.SLOT_COUNT}人入力してください")
-    player_ids = [player_db.find_player_id_by_display_name(conn, name) for name in names]
-    missing = [name for name, player_id in zip(names, player_ids) if player_id is None]
-    if missing:
-        raise ArenaInputError(f"プレイヤーDBに無い名前があります: {'、'.join(missing)}(/playersで追加してください)")
-    return player_ids
-
-
 def register_routes(
     app: FastAPI,
     db_path: Path,
@@ -169,7 +152,7 @@ def register_routes(
         return {
             "arena_css_version": static_asset_version("arena.css"),
             "arena_js_version": static_asset_version("arena.js"),
-            "rounds": _ROUNDS,
+            "rounds": ROUNDS,
         }
 
     def render(
@@ -181,6 +164,8 @@ def register_routes(
         form: Optional[dict] = None,
         saved_session_id: Optional[int] = None,
         room: Optional[arena_room_db.ArenaRoom] = None,
+        edit: Optional[arena_db.ArenaSession] = None,
+        confirmation: Optional[Confirmation] = None,
         status_code: int = 200,
     ):
         conn = connect(db_path)
@@ -203,34 +188,36 @@ def register_routes(
             history = arena_db.fetch_sessions(conn, history_season) if history_season is not None else []
             saved = arena_db.fetch_session(conn, saved_session_id) if saved_session_id else None
             saved_from_room = saved is not None and arena_room_db.fetch_room_id_of_session(conn, saved.id) is not None
+            edit_from_room = edit is not None and arena_room_db.fetch_room_id_of_session(conn, edit.id) is not None
             players = player_db.fetch_players(conn)
         finally:
             conn.close()
         # 表に出す内容: 入力の誤りで差し戻すときは入力値、保存直後は保存した内容、それ以外は空
         # (空のときはブラウザがlocalStorageの入力途中の内容を戻す)
-        from_server = form is not None or saved is not None or room is not None
+        from_server = form is not None or saved is not None or room is not None or edit is not None
         if form is None and room is not None:
             form = {
                 "names": room_names,
                 "winners": list(room.winners),
                 "manual": list(room.manual_winners),
-                "held_at": room.held_at.strftime(_HELD_AT_FORMAT),
+                "held_at": room.held_at.strftime(HELD_AT_FORMAT),
                 "season_id": active.id if active else None,
                 "memo": room.memo,
             }
-        if form is None and saved is not None:
+        shown = edit or saved
+        if form is None and shown is not None:
             form = {
-                "names": [player.name for player in saved.players],
-                "winners": list(saved.winners),
-                "held_at": saved.held_at.strftime(_HELD_AT_FORMAT),
-                "season_id": saved.season_id,
+                "names": [player.name for player in shown.players],
+                "winners": list(shown.winners),
+                "held_at": shown.held_at.strftime(HELD_AT_FORMAT),
+                "season_id": shown.season_id,
                 "memo": "",
             }
         if form is None:
             form = {
                 "names": [""] * core.SLOT_COUNT,
                 "winners": [0] * core.TOTAL_ROUNDS,
-                "held_at": now_jst().strftime(_HELD_AT_FORMAT),
+                "held_at": now_jst().strftime(HELD_AT_FORMAT),
                 "season_id": active.id if active else None,
                 "memo": "",
             }
@@ -249,6 +236,18 @@ def register_routes(
             "form": form,
             "from_server": from_server,
             "room": {"id": room.room_id, "label": _room_label(room)} if room else None,
+            "edit": {
+                "id": edit.id,
+                "held_at": f"{edit.held_at:%Y/%m/%d %H:%M}",
+                "names_locked": edit_from_room,
+            }
+            if edit is not None
+            else None,
+            "confirmation": confirmation,
+            "players": sorted(
+                ({"id": player.id, "name": player.name} for player in players),
+                key=lambda item: item["name"].casefold(),
+            ),
             "own": {
                 "members": [{"id": member.player_id, "name": member.player_name} for member in members],
                 "chosen": own.player_id if own.is_chosen else None,
@@ -305,6 +304,25 @@ def register_routes(
             raise HTTPException(status_code=404, detail="アリーナの部屋が見つかりません")
         return arena_room
 
+    def confirmed_lineup(
+        conn: sqlite3.Connection, form: dict, data, held_at, edit: Optional[arena_db.ArenaSession] = None
+    ) -> tuple[Optional[arena_entry.Lineup], Confirmation]:
+        """8人を決める。確かめてもらうことが残っていれば、Noneと確認画面の内容を返す(Issue #580)。"""
+        lineup, unknown = arena_entry.resolve_lineup(conn, form["names"], data)
+        if lineup is None:
+            return None, Confirmation(names=unknown)
+        duplicates = []
+        # 直すときは、8人か開催日時を変えたときだけ確かめる
+        if (
+            edit is None
+            or {player.player_id for player in edit.players} != set(lineup.player_ids)
+            or edit.held_at != held_at
+        ):
+            found = arena_entry.find_duplicates(conn, lineup.player_ids, held_at, edit.id if edit else None)
+            duplicates = arena_entry.confirm_duplicates(found, data)
+        # 選んだ内容は、もう一度送れるよう一緒に出す
+        return (None if duplicates else lineup), Confirmation(names=unknown, duplicates=duplicates)
+
     @app.get("/arena")
     def arena_page(
         request: Request,
@@ -325,44 +343,28 @@ def register_routes(
     async def arena_save(request: Request):
         """集計表の内容を1セッションとして保存する。"""
         data = await request.form()
-        names = [str(data.get(f"name_{slot}", "")).strip() for slot in _SLOTS]
-        winners = _parse_winners([str(data.get(f"winner_{round_no}", "")) for round_no in _ROUNDS])
-        held_at_text = str(data.get("held_at", "")).strip()
-        season_text = str(data.get("season_id", "")).strip()
-        memo = str(data.get("memo", ""))
+        form = arena_entry.parse_form(data)
         room_text = str(data.get("room_id", "")).strip()
         room = room_or_404(int(room_text)) if room_text.isdigit() else None
-        # 手で入れた勝利チーム(Issue #570)。部屋を使わない入力では送られてきた値すべて
-        manual = (
-            _parse_winners([str(data.get(f"manual_{round_no}", "")) for round_no in _ROUNDS])
-            if room is not None and "manual_1" in data
-            else winners
-        )
-        form = {
-            "names": names,
-            "winners": winners,
-            "manual": manual,
-            "held_at": held_at_text,
-            "season_id": int(season_text) if season_text.isdigit() else None,
-            "memo": memo,
-        }
+        if room is not None and "manual_1" in data:
+            form["manual"] = parse_winners(data, "manual")  # 手で入れた勝利チーム(Issue #570)
         conn = connect(db_path)
         try:
             try:
-                held_at = _parse_held_at(held_at_text)
-                if form["season_id"] is None:
-                    raise ArenaInputError("記録先のシーズンを選んでください")
-                if any(winner == 0 for winner in winners):
-                    raise ArenaInputError(f"{core.TOTAL_ROUNDS}ラウンドすべての勝利チームを入力してください")
+                held_at = arena_entry.check_basics(conn, form)
                 if room is not None:
                     # Issue #569: 参加者は送られてきた名前ではなく、部屋のメンバーから決める
                     session_id = arena_room_db.save_as_session(
-                        conn, room.room_id, form["season_id"], held_at, winners, memo, manual
+                        conn, room.room_id, form["season_id"], held_at, form["winners"], form["memo"], form["manual"]
                     )
                 else:
-                    player_ids = _resolve_players(conn, names)
-                    session_id = arena_db.save_session(conn, form["season_id"], held_at, player_ids, winners, memo)
-            except ArenaInputError as exc:
+                    lineup, confirmation = confirmed_lineup(conn, form, data, held_at)
+                    if lineup is None:
+                        return render(request, form=form, confirmation=confirmation)
+                    session_id = arena_db.save_session(
+                        conn, form["season_id"], held_at, lineup.register(conn), form["winners"], form["memo"]
+                    )
+            except (ArenaInputError, player_rules.PlayerInputError) as exc:
                 _logger.warning("アリーナのセッションを保存できませんでした: %s", exc)
                 return render(request, error=str(exc), form=form, room=room, status_code=400)
         finally:
@@ -385,8 +387,8 @@ def register_routes(
             arena_room_db.save_draft(
                 conn,
                 room_id,
-                _parse_winners([str(data.get(f"manual_{round_no}", "")) for round_no in _ROUNDS]),
-                _parse_held_at(held_at_text) if held_at_text else None,
+                parse_winners(data, "manual"),
+                parse_held_at(held_at_text) if held_at_text else None,
                 str(data.get("memo", "")),
             )
         except ArenaInputError as exc:
@@ -487,3 +489,45 @@ def register_routes(
         finally:
             conn.close()
         return RedirectResponse(f"/arena?season={session.season_id}&status=deleted", status_code=303)
+
+    def edit_target(session_id: int) -> tuple[arena_db.ArenaSession, bool]:
+        """直す回と、アリーナの部屋から保存した回かどうか。"""
+        conn = connect(db_path)
+        try:
+            session = session_or_404(conn, session_id)
+            return session, arena_room_db.fetch_room_id_of_session(conn, session_id) is not None
+        finally:
+            conn.close()
+
+    @app.get("/arena/sessions/{session_id}/edit")
+    def arena_session_edit_page(request: Request, session_id: int):
+        """保存した回を直すページ(Issue #580)。"""
+        return render(request, edit=edit_target(session_id)[0])
+
+    @app.post("/arena/sessions/{session_id}/edit")
+    async def arena_session_edit(request: Request, session_id: int):
+        data = await request.form()
+        edit, from_room = edit_target(session_id)
+        form = arena_entry.parse_form(data)
+        if from_room:
+            form["names"] = [player.name for player in edit.players]
+        conn = connect(db_path)
+        try:
+            try:
+                held_at = arena_entry.check_basics(conn, form)
+                if held_at == edit.held_at.replace(second=0, microsecond=0):
+                    held_at = edit.held_at  # 変えていなければ秒もそのまま残す
+                if from_room:
+                    player_ids = [player.player_id for player in edit.players]
+                else:
+                    lineup, confirmation = confirmed_lineup(conn, form, data, held_at, edit)
+                    if lineup is None:
+                        return render(request, form=form, edit=edit, confirmation=confirmation)
+                    player_ids = lineup.register(conn)
+                arena_db.update_session(conn, edit.id, form["season_id"], held_at, player_ids, form["winners"])
+            except (ArenaInputError, player_rules.PlayerInputError) as exc:
+                _logger.warning("アリーナのセッションを直せませんでした: %s", exc)
+                return render(request, error=str(exc), form=form, edit=edit, status_code=400)
+        finally:
+            conn.close()
+        return RedirectResponse(f"/arena/sessions/{edit.id}?status=edited", status_code=303)

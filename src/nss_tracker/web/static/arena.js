@@ -4,6 +4,7 @@
 //   ラウンド(data-manual)が優先で、無ければ自動の値(data-auto)。表に出すのはdata-winner
 // - 入力途中の内容をlocalStorageに残す(ページを閉じても14ラウンド分の入力が消えないように)
 // - 表を画像としてコピー・保存する(元のアプリと同じく2倍の解像度)
+// - 保存した回を直すページ(Issue #580、data-edit)では下書きを使わない(入力途中の別の回を消さないため)
 // 勝数・順位の決め方はサーバー側(arena/core.py)と同じ。保存時はサーバーが計算し直す
 (function () {
   "use strict";
@@ -30,6 +31,8 @@
   if (form) {
     var buttons = Array.prototype.slice.call(form.querySelectorAll(".arena-round-btn"));
     var nameInputs = Array.prototype.slice.call(form.querySelectorAll(".arena-name-input"));
+    var memoInput = document.getElementById("arena-memo"); // 回を直すページには無い
+    var isEdit = form.dataset.edit === "true";
     var saveButton = document.getElementById("arena-save");
     var unknownEl = document.getElementById("arena-unknown");
     var knownNames = JSON.parse(document.getElementById("arena-known-names").textContent);
@@ -106,7 +109,7 @@
         if (isUnknown) unknown.push(name);
       });
       unknownEl.hidden = unknown.length === 0;
-      unknownEl.textContent = unknown.length ? "プレイヤーDBに無い名前: " + unknown.join("、") : "";
+      unknownEl.textContent = unknown.length ? "プレイヤーDBに無い名前: " + unknown.join("、") + "(保存するときに登録できます)" : "";
     };
 
     // Issue #569: アリーナの部屋の途中のセッションは、localStorageではなくDBに残す。
@@ -119,7 +122,7 @@
       var body = new URLSearchParams();
       buttons.forEach(function (button) { body.set("manual_" + button.dataset.round, button.dataset.manual); });
       body.set("held_at", document.getElementById("arena-held-at").value);
-      body.set("memo", document.getElementById("arena-memo").value);
+      body.set("memo", memoInput.value);
       fetch("/arena/rooms/" + roomId + "/draft", { method: "POST", body: body, keepalive: true }).then(
         function (response) { setStatus(response.ok ? "" : "入力した内容を残せませんでした(ページを読み込み直してください)"); },
         function () { setStatus("入力した内容を残せませんでした(システムが動いているか確認してください)"); }
@@ -130,12 +133,13 @@
     };
 
     var saveDraft = function () {
+      if (isEdit) return;
       if (roomId) { sendRoomDraft(); return; }
       try {
         localStorage.setItem(DRAFT_KEY, JSON.stringify({
           names: nameInputs.map(function (input) { return input.value; }),
           winners: winners(),
-          memo: document.getElementById("arena-memo").value,
+          memo: memoInput.value,
         }));
       } catch (error) { /* localStorageが使えない環境では残さないだけ */ }
     };
@@ -158,7 +162,7 @@
         if (draft) {
           nameInputs.forEach(function (input, index) { input.value = (draft.names || [])[index] || ""; });
           buttons.forEach(function (button, index) { setWinner(button, (draft.winners || [])[index] || 0); });
-          document.getElementById("arena-memo").value = draft.memo || "";
+          memoInput.value = draft.memo || "";
         }
       }
     } catch (error) { /* 壊れた下書きは無視する */ }
@@ -251,11 +255,13 @@
         }
       });
     });
-    document.getElementById("arena-memo").addEventListener("input", saveDraft);
+    if (memoInput) {
+      memoInput.addEventListener("input", saveDraft);
+      memoInput.addEventListener("keydown", function (event) {
+        if (event.key === "Enter") event.preventDefault();
+      });
+    }
     if (roomId) document.getElementById("arena-held-at").addEventListener("change", saveDraft);
-    document.getElementById("arena-memo").addEventListener("keydown", function (event) {
-      if (event.key === "Enter") event.preventDefault();
-    });
 
     // F2: 直前に触っていた名前の欄(無ければ最初の欄)へ戻る
     document.addEventListener("keydown", function (event) {
