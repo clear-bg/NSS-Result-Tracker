@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>アリーナ集計</title>
+<title>{{ 'アリーナ 回を直す' if edit else 'アリーナ集計' }}</title>
 <link rel="stylesheet" href="/static/arena.css?v={{ arena_css_version }}">
 </head>
 <body>
@@ -10,9 +10,16 @@
    まわりはこのリポジトリの他のページに合わせる #}
 {% from "_arena_sheet.html" import arena_sheet %}
 <div class="arena-page">
+  {% if edit %}
+  {# Issue #580: 保存した回を直す #}
+  <a class="arena-back" href="/arena/sessions/{{ edit.id }}">← 直さずに戻る</a>
+  <h1>保存した回を直す <span class="arena-heading-sub">{{ edit.held_at }}</span></h1>
+  <p class="arena-note">{% if edit.names_locked %}アリーナの部屋から保存した回のため、名前は直せません。{% endif %}直すと、レートと戦績も計算し直されます。メモは詳細ページで直せます。</p>
+  {% else %}
   <a class="arena-back" href="/admin">← 設定画面へ戻る</a>
   <h1>アリーナ集計 <span class="arena-heading-sub">8人・14ラウンド</span></h1>
   <nav class="arena-nav"><a href="/arena/order">並び順の推定</a><a href="/arena/data">データ(ランキング・戦績)</a><a href="/arena/seasons">シーズン管理</a></nav>
+  {% endif %}
   {% if status_message %}<p class="arena-message">{{ status_message }}</p>{% endif %}
   {% if error %}<p class="arena-message arena-message-error">{{ error }}</p>{% endif %}
 
@@ -24,7 +31,7 @@
     <span class="arena-note">名前は部屋のメンバーの並び順です(直すときは部屋のページの「メンバーを編集」)。入力した内容は自動で残ります。</span>
     <a href="/arena">部屋を使わずに入力する</a>
   </div>
-  {% elif unfinished_rooms %}
+  {% elif unfinished_rooms and not edit %}
   <section class="arena-unfinished">
     <h2>途中のアリーナの部屋</h2>
     {% for item in unfinished_rooms %}
@@ -41,9 +48,37 @@
   </section>
   {% endif %}
 
-  <form method="post" action="/arena" id="arena-form"{% if room %} data-room="{{ room.id }}"{% endif %} data-keep-draft="{{ 'true' if saved_from_room else 'false' }}" data-from-server="{{ 'true' if from_server else 'false' }}" data-just-saved="{{ 'true' if just_saved else 'false' }}">
+  <form method="post" action="{{ "/arena/sessions/" ~ edit.id ~ "/edit" if edit else "/arena" }}" id="arena-form"{% if edit %} data-edit="true"{% endif %}{% if room %} data-room="{{ room.id }}"{% endif %} data-keep-draft="{{ 'true' if saved_from_room else 'false' }}" data-from-server="{{ 'true' if from_server else 'false' }}" data-just-saved="{{ 'true' if just_saved else 'false' }}">
     {% if room %}<input type="hidden" name="room_id" value="{{ room.id }}">{% endif %}
-    {{ arena_sheet(rows, rounds, true, room is not none) }}
+    {% if confirmation %}
+    {# Issue #580: 保存前の確認(arena_entry.py)。まだ保存していない #}
+    <section class="arena-confirm" id="arena-confirm">
+      <h2>まだ保存していません。次の内容を確認してください</h2>
+      {% if confirmation.duplicates %}
+      <p>同じ8人の回が、近い日時で既に保存されています。別の回なら、そのまま保存してください。</p>
+      <ul>{% for item in confirmation.duplicates %}<li><a href="/arena/sessions/{{ item.id }}" target="_blank">{{ item.held_at }} の回を開く</a></li>{% endfor %}</ul>
+      <input type="hidden" name="confirmed_duplicates" value="{{ confirmation.duplicate_ids }}">
+      {% endif %}
+      {% if confirmation.names %}
+      <p>プレイヤーDBに無い名前です。打ち間違いなら、下の表の名前を直してください。</p>
+      <table class="arena-confirm-names">
+        {% for item in confirmation.names %}
+        <tr>
+          <th>{{ item.name }}<input type="hidden" name="unknown_name" value="{{ item.name }}"></th>
+          <td><select name="unknown_choice" aria-label="{{ item.name }}の登録のしかた">
+            <option value="">選んでください</option>
+            <option value="new"{% if item.choice == "new" %} selected{% endif %}>新しく追加する</option>
+            <optgroup label="登録済みの人のエイリアスにする">{% for player in players %}<option value="{{ player.id }}"{% if item.choice == player.id|string %} selected{% endif %}>{{ player.name }}</option>{% endfor %}</optgroup>
+          </select></td>
+          <td class="arena-note">{% if item.similar %}似た名前: {{ item.similar|join("、") }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% endif %}
+      <button type="submit" class="arena-save">この内容で保存する</button>
+    </section>
+    {% endif %}
+    {{ arena_sheet(rows, rounds, true, room is not none or (edit and edit.names_locked)) }}
     <datalist id="arena-player-names">{% for name in player_names %}<option value="{{ name }}"></option>{% endfor %}</datalist>
 
     <div class="arena-rounds{% if room %} arena-rounds-auto{% endif %}" id="arena-rounds">
@@ -84,20 +119,21 @@
           {% for season in seasons %}<option value="{{ season.id }}" data-start="{{ season.start_date }}"{% if season.id == form.season_id %} selected{% endif %}>{{ season.name }}{% if season.is_active %}(進行中){% endif %}</option>{% endfor %}
         </select>
       </label>
-      <label class="arena-field arena-field-memo">メモ
+      {% if not edit %}<label class="arena-field arena-field-memo">メモ
         <input type="text" name="memo" id="arena-memo" value="{{ form.memo }}" placeholder="特筆事項など(任意)">
-      </label>
+      </label>{% endif %}
     </div>
 
     <div class="arena-actions">
-      <button type="submit" class="arena-save" id="arena-save" disabled>結果を保存する</button>
+      <button type="submit" class="arena-save" id="arena-save" disabled>{{ '直した内容を保存する' if edit else '結果を保存する' }}</button>
       <button type="button" class="arena-sub" id="arena-copy">クリップボードにコピー</button>
       <button type="button" class="arena-sub" id="arena-download" data-filename="ArenaTable">画像として保存</button>
       <span class="arena-status" id="arena-status" role="status"></span>
     </div>
-    <p class="arena-note">F2で名前の入力に戻ります。名前はプレイヤーDB(<a href="/players">/players</a>)の名前かエイリアスで入力します。</p>
+    <p class="arena-note">F2で名前の入力に戻ります。名前はプレイヤーDB(<a href="/players">/players</a>)の名前かエイリアスで入力します。無い名前は、保存するときに登録できます。</p>
   </form>
 
+  {% if not edit %}
   <section class="arena-history">
     <div class="arena-history-head">
       <h2>アリーナ履歴</h2>
@@ -128,6 +164,7 @@
     <p class="arena-note">このシーズンのセッションはまだありません。</p>
     {% endif %}
   </section>
+  {% endif %}
 </div>
 <script id="arena-known-names" type="application/json">{{ known_names | tojson }}</script>
 <script src="/static/arena.js?v={{ arena_js_version }}"></script>
