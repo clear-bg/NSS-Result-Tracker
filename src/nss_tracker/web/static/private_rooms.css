@@ -1588,3 +1588,9 @@ h1 {
     align-items: center;
     gap: 5px;
 }
+
+/* Issue #569: アリーナの部屋は8人(並び順どおり)で固定のため、行の追加・削除を出さない */
+.rm-members-fixed .rm-add,
+.rm-members-fixed .rm-remove {
+    display: none;
+}

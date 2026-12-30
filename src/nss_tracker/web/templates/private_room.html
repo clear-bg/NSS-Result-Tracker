@@ -50,7 +50,7 @@
    縦1列の案をユーザーと選んだ #}
 <div class="pr-page pr-detail">
 <div class="pr-detail-head">
-  {% if tournament_link %}<a class="pr-back" href="/tournaments/{{ tournament_link.id }}">← {{ tournament_link.name }}</a>{% else %}<a class="pr-back" href="/private-rooms">← 専用部屋一覧</a>{% endif %}
+  {% if tournament_link %}<a class="pr-back" href="/tournaments/{{ tournament_link.id }}">← {{ tournament_link.name }}</a>{% elif arena_room %}<a class="pr-back" href="/arena">← アリーナ集計</a>{% else %}<a class="pr-back" href="/private-rooms">← 専用部屋一覧</a>{% endif %}
   {# Issue #525: 見出しの右に部屋の最初の試合のVS画面(押すと大きく開く) #}
   <div class="pr-detail-top">
   <div class="pr-detail-top-main">
@@ -60,6 +60,8 @@
     <button type="button" class="pr-edit-toggle" id="pr-manage-toggle" aria-expanded="false" aria-controls="pr-manage">部屋を分ける・つなげる</button>
   </div>
   {% if tournament_link %}<div><span class="pr-tournament-badge">大会 {{ tournament_link.label }}</span>{% if tournament_link.special_page %} <a class="pr-back" href="{{ tournament_link.special_page.path }}">{{ tournament_link.special_page.label }}</a>{% endif %}</div>{% endif %}
+  {# Issue #569: アリーナの部屋。勝利チームは集計表のページで入力する #}
+  {% if arena_room %}<div><span class="pr-tournament-badge">アリーナ</span> <a class="pr-back" href="{% if arena_room.session_id %}/arena/sessions/{{ arena_room.session_id }}{% else %}/arena?room={{ room.id }}{% endif %}">{% if arena_room.session_id %}保存したセッションを見る{% else %}集計表を開く(勝利チームの入力)({{ arena_room.filled_rounds }}/14){% endif %}</a></div>{% endif %}
   <div class="pr-detail-meta">{{ room.started_at }} 開始{% if room.host_name %}・主催 {{ room.host_name }}{% endif %}</div>
   </div>
   {% if room.thumbnail %}
@@ -98,6 +100,7 @@
       <input id="pr-started" name="started_at" type="datetime-local" value="{{ edit_started_at }}">
     </div>
     {# Issue #518: 大会の練習・本番に紐付ける。大会の部屋は/private-roomsに出ず、大会ページに出る #}
+    {% if not arena_room %}
     <div class="pr-field">
       <label for="pr-tournament">大会(「なし」なら普通の専用部屋)</label>
       <select id="pr-tournament" name="tournament_id">
@@ -118,12 +121,13 @@
         <input id="pr-stage" name="stage_name" type="text" value="{{ edit_stage_name }}">
       </div>
     </div>
+    {% endif %}
     <div><button type="submit" class="pr-save">保存</button></div>
   </form>
   {# Issue #513: 部屋を分ける・つなげる。誤操作を防ぐため、ボタンを押したときだけ出す #}
   <div class="pr-manage" id="pr-manage" hidden>
     {% if in_progress %}<p class="pr-message pr-message-error">試合の処理中は部屋を分ける・つなげる操作ができません。試合が終わってから操作してください。</p>{% endif %}
-    <p class="pr-note">分ける: 下の試合の一覧で「ここから分ける」を押すと、その試合以降が新しい部屋になります。つなげる: 一覧で時刻が隣り合う部屋とだけつなげられます。</p>
+    <p class="pr-note">分ける: 下の試合の一覧で「ここから分ける」を押すと、その試合以降が新しい部屋になります。つなげる: 一覧で時刻が隣り合う部屋とだけつなげられます。{% if arena_room %}アリーナの部屋から分けた部屋は、普通の専用部屋になります。アリーナの部屋はつなげられません。{% endif %}</p>
     <div class="pr-merge-buttons">
       {% for neighbor, label, earlier_label in [(previous_room, "前の部屋とつなげる", "前の部屋"), (next_room, "次の部屋とつなげる", "この部屋")] %}
       {% if neighbor %}
@@ -508,6 +512,9 @@
   var tournament = document.getElementById("pr-tournament");
   var fields = document.getElementById("pr-tournament-fields");
   var stage = document.getElementById("pr-stage-field");
+  if (!tournament) {
+    return; // Issue #569: アリーナの部屋では大会の欄を出さない
+  }
   function update() {
     fields.hidden = !tournament.value;
     var kind = document.querySelector('input[name="tournament_kind"]:checked');

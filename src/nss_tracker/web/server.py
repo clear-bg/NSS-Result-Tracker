@@ -190,6 +190,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
+from nss_tracker.arena.core import ArenaInputError
+from nss_tracker.database import arena_rooms as arena_room_db
 from nss_tracker.database import tournaments as tournament_db
 from nss_tracker.tournaments import core as tournament_core
 from nss_tracker.tournaments import registry as tournament_registry
@@ -2435,8 +2437,12 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
         tournament_choices = tournament_pages.tournament_choices(conn)
         # Issue #528: 部屋のメンバー(表示と編集欄の初期値)
         members = room_member_db.fetch_room_members(conn, room_id)
+        # Issue #569: アリーナの部屋なら、集計表へのリンクを出し、メンバーは8人を並び順どおりに入力する
+        arena_room = arena_room_db.fetch_room(conn, room_id)
         members_form = room_setup_pages.members_form_context(
-            conn, room_setup_pages.rows_from_members(members) or room_setup_pages.empty_rows()
+            conn,
+            room_setup_pages.rows_from_members(members) or room_setup_pages.empty_rows(),
+            arena=arena_room is not None,
         )
         # Issue #529: 試合ごとの出場者と、大会の部屋の対戦の組み合わせ
         participant_rows = participant_db.fetch_room_participants(conn, room_id)
@@ -2498,6 +2504,7 @@ def _build_private_room_context(db_path: Path, room_id: int) -> Optional[dict]:
     started_at_value = row["started_at"]
     return {
         "room": room,
+        "arena_room": arena_room,
         "matches": matches,
         # スコアのある試合・中断した試合が無い部屋では、まとめにその項目を出さない
         "goals_for_against": f"{goals_for}-{goals_against}" if scored_match_count else None,
@@ -2578,9 +2585,12 @@ def _private_room_status(db_path: Optional[Path] = None) -> dict:
     選んでいる間は「新しい専用部屋を始める」ボタンを出さない(操作ミスを避けるため)。
     """
     auto_switched_at = private_room.get_auto_switched_at()
-    selection = private_room.get_tournament_selection()
+    selection = private_room.get_room_selection()
     tournament_label = None
-    if selection is not None:
+    if isinstance(selection, private_room.ArenaSelection):
+        # Issue #569: アリーナの部屋
+        tournament_label = f"アリーナ({'続きの部屋' if selection.room_id is not None else '新しい部屋'})"
+    elif selection is not None:
         name = None
         if db_path is not None:
             conn = _connect(db_path)
@@ -2603,12 +2613,15 @@ def _private_room_status(db_path: Optional[Path] = None) -> dict:
 
 
 _ROOM_MODE_NORMAL = "normal"
+_ROOM_MODE_ARENA = "arena"
 
 
-def _tournament_selection_value(selection: Optional[private_room.TournamentSelection]) -> str:
-    """大会の部屋の選択を1つの文字列にする(/adminの表示時の値との比較に使う、Issue #519)。"""
+def _room_selection_value(selection: Optional[private_room.RoomSelection]) -> str:
+    """大会・アリーナの部屋の選択を1つの文字列にする(/adminの表示時の値との比較に使う、Issue #519/#569)。"""
     if selection is None:
         return _ROOM_MODE_NORMAL
+    if isinstance(selection, private_room.ArenaSelection):
+        return f"{_ROOM_MODE_ARENA}:{selection.room_id if selection.room_id is not None else 'new'}"
     return f"{selection.kind}:{selection.tournament_id}:{selection.room_id if selection.room_id is not None else 'new'}"
 
 
@@ -2658,12 +2671,65 @@ def _admin_tournament_choices(db_path: Path) -> list[dict]:
     return choices
 
 
-def _parse_tournament_selection(
-    conn: sqlite3.Connection, room_mode: str, tournament_id: str, tournament_room: str
-) -> Optional[private_room.TournamentSelection]:
-    """/adminの大会の部屋の入力を検証する(Issue #519)。誤りはValueError(メッセージを画面に出す)。"""
+def _admin_arena_rooms(db_path: Path) -> dict:
+    """/adminのアリーナの部屋の選択肢(Issue #569)。
+
+    まだ保存していない部屋を新しい順に出す(選択中の部屋は保存済みでも出す)。既定は今の選択、
+    アリーナを選んでいなければ、最新の部屋を今日使っていればその続き、そうでなければ新しい部屋。
+    """
+    selection = private_room.get_arena_selection()
+    conn = _connect(db_path)
+    try:
+        rooms = arena_room_db.fetch_unfinished_rooms(conn)
+        if selection is not None and selection.room_id not in (None, *(room.room_id for room in rooms)):
+            current = arena_room_db.fetch_room(conn, selection.room_id)
+            rooms = ([current] if current is not None else []) + rooms
+    finally:
+        conn.close()
+    if selection is not None:
+        selected = selection.room_id
+    else:
+        today = now_jst().date()
+        latest = rooms[0] if rooms else None
+        used_today = latest is not None and (latest.last_match_at or latest.created_at).astimezone(JST).date() == today
+        selected = latest.room_id if used_today else None
+    return {
+        "selected": selected,
+        "rooms": [
+            {
+                "id": room.room_id,
+                "label": " / ".join(
+                    part
+                    for part in (
+                        _format_private_room_started_at(room.created_at.isoformat()),
+                        room.title,
+                        f"{room.match_count}試合",
+                        "保存済み" if room.session_id is not None else None,
+                    )
+                    if part
+                ),
+            }
+            for room in rooms
+        ],
+    }
+
+
+def _parse_room_selection(
+    conn: sqlite3.Connection, room_mode: str, tournament_id: str, tournament_room: str, arena_room: str
+) -> Optional[private_room.RoomSelection]:
+    """/adminの大会・アリーナの部屋の入力を検証する(Issue #519/#569)。誤りはValueError(メッセージを画面に出す)。"""
     if room_mode in ("", _ROOM_MODE_NORMAL):
         return None
+    if room_mode == _ROOM_MODE_ARENA:
+        if arena_room in ("", "new"):
+            return private_room.ArenaSelection(None)
+        room = arena_room_db.fetch_room(conn, int(arena_room)) if arena_room.isdigit() else None
+        if room is None:
+            raise ValueError("選んだ部屋がアリーナの部屋ではありません。")
+        selection = private_room.ArenaSelection(room.room_id)
+        if (room.session_id is not None or room.discarded) and selection != private_room.get_arena_selection():
+            raise ValueError("選んだアリーナの部屋は終わっています。「新しい部屋」を選んでください。")
+        return selection
     if room_mode not in tournament_core.ROOM_KINDS:
         raise ValueError("部屋の種類が正しくありません。")
     if not tournament_id.isdigit() or tournament_db.fetch_tournament(conn, int(tournament_id)) is None:
@@ -2738,7 +2804,10 @@ def create_app(db_path: Path) -> FastAPI:
             # Issue #519: 大会の部屋の選択欄。初期値は今の選択(大会を選んでいなければ普通の専用部屋)
             "tournament_choices": _admin_tournament_choices(db_path),
             "tournament_selection": private_room.get_tournament_selection(),
-            "tournament_selection_value": _tournament_selection_value(private_room.get_tournament_selection()),
+            "tournament_selection_value": _room_selection_value(private_room.get_room_selection()),
+            # Issue #569: アリーナの部屋の選択欄
+            "arena_rooms": _admin_arena_rooms(db_path),
+            "arena_selected": private_room.get_arena_selection() is not None,
             "obs_scene_switching_confirmed": startup_gate.is_obs_scene_switching_confirmed(),
             "startup_confirmed": startup_gate.is_confirmed(),
             "status": status,
@@ -2767,49 +2836,49 @@ def create_app(db_path: Path) -> FastAPI:
         context = {"admin_css_version": _static_asset_version("admin.css")}
         return _TEMPLATES.TemplateResponse(request, "admin_shutdown_done.html", context)
 
-    def _apply_tournament_selection(
-        room_mode: str, tournament_id: str, tournament_room: str, rendered: str
+    def _apply_room_selection(
+        room_mode: str, tournament_id: str, tournament_room: str, arena_room: str, rendered: str
     ) -> Optional[str]:
-        """専用部屋を選んだときの大会の部屋の選択を反映する(Issue #519)。誤りがあればメッセージを返す。"""
+        """専用部屋を選んだときの大会・アリーナの部屋の選択を反映する(Issue #519/#569)。誤りがあればメッセージを返す。"""
         if not room_mode:
             # 古いページ等で欄が無い送信は、今の選択のまま変えない
             return None
-        current = private_room.get_tournament_selection()
+        current = private_room.get_room_selection()
         conn = _connect(db_path)
         try:
-            selection = _parse_tournament_selection(conn, room_mode, tournament_id, tournament_room)
+            selection = _parse_room_selection(conn, room_mode, tournament_id, tournament_room, arena_room)
         except ValueError as exc:
-            _logger.warning("設定画面(/admin)の大会の部屋の選択を拒否しました: %s", exc)
+            _logger.warning("設定画面(/admin)の大会・アリーナの部屋の選択を拒否しました: %s", exc)
             return str(exc)
         finally:
             conn.close()
-        submitted = _tournament_selection_value(selection)
-        current_value = _tournament_selection_value(current)
+        submitted = _room_selection_value(selection)
+        current_value = _room_selection_value(current)
         if submitted == current_value:
             return None
         if submitted == rendered and current_value != rendered:
             # ページを開いた後に、最初の試合で作った部屋が選択に書き戻された(新しい部屋→続きの部屋)。
             # 選択欄を触っていないのに古い「新しい部屋」を送り返して部屋を分けてしまわないようにする
-            _logger.info("設定画面(/admin)の大会の部屋は、ページを開いた後に変わっていたため反映しませんでした")
+            _logger.info("設定画面(/admin)の大会・アリーナの部屋は、ページを開いた後に変わっていたため反映しませんでした")
             return None
         if match_activity.is_in_progress():
-            _logger.warning("設定画面(/admin)の大会の部屋の切り替えを拒否しました: 試合の処理中です")
+            _logger.warning("設定画面(/admin)の部屋の種類の切り替えを拒否しました: 試合の処理中です")
             return "試合の処理中は部屋の種類・大会・部屋を変えられません。試合が終わってから選び直してください。"
-        private_room.set_tournament_selection(selection)
-        _logger.info("設定画面(/admin)から大会の部屋の選択を変えました: %s -> %s", current_value, submitted)
+        private_room.set_room_selection(selection)
+        _logger.info("設定画面(/admin)から部屋の種類の選択を変えました: %s -> %s", current_value, submitted)
         return None
 
     def _needs_room_setup(
-        room_type_before: Optional[str], selection_before: Optional[private_room.TournamentSelection]
+        room_type_before: Optional[str], selection_before: Optional[private_room.RoomSelection]
     ) -> bool:
         """/adminの送信後に部屋の設定画面へ移るか(Issue #528、room_setup_pages.py参照)。
 
         専用部屋を選んでいて、起動時の確認がまだのとき・野良から専用部屋へ切り替えたとき・
-        部屋の種類を変えたときに移る。大会の部屋は「新しい部屋」のときだけで、「続き」では移らない。
+        部屋の種類を変えたときに移る。大会・アリーナの部屋は「新しい部屋」のときだけで、「続き」では移らない。
         """
         if get_room_type() != "private":
             return False
-        selection = private_room.get_tournament_selection()
+        selection = private_room.get_room_selection()
         if selection is not None and selection.room_id is not None:
             return False
         if not startup_gate.is_confirmed() or room_type_before != "private":
@@ -2830,6 +2899,7 @@ def create_app(db_path: Path) -> FastAPI:
         room_mode: str = Form(""),
         tournament_id: str = Form(""),
         tournament_room: str = Form(""),
+        arena_room: str = Form(""),
         tournament_selection_rendered: str = Form(""),
     ):
         """/adminの唯一のフォーム送信を処理する(Issue #410、モジュールdocstring参照)。
@@ -2895,7 +2965,7 @@ def create_app(db_path: Path) -> FastAPI:
 
         # Issue #528: 部屋の設定画面へ移るかを決めるため、反映前の状態を覚えておく
         room_type_before = get_room_type()
-        selection_before = private_room.get_tournament_selection()
+        selection_before = private_room.get_room_selection()
         if room_type and room_type == room_type_rendered and get_room_type() != room_type_rendered:
             # Issue #506: ページを開いた後に、ランクを賭けた試合の検知で設定が自動で野良へ
             # 切り替わっている(private_room.notify_ranked_match)。選択欄を触っていないのに
@@ -2917,8 +2987,8 @@ def create_app(db_path: Path) -> FastAPI:
             if room_type == "private":
                 # Issue #506: 専用部屋を選び直したら、自動で野良へ切り替えた旨の表示を消す
                 private_room.clear_auto_switch_notice()
-                selection_error = _apply_tournament_selection(
-                    room_mode, tournament_id, tournament_room, tournament_selection_rendered
+                selection_error = _apply_room_selection(
+                    room_mode, tournament_id, tournament_room, arena_room, tournament_selection_rendered
                 )
                 if selection_error:
                     return RedirectResponse(f"/admin?error={quote(selection_error)}", status_code=303)
@@ -3229,13 +3299,15 @@ def create_app(db_path: Path) -> FastAPI:
                 host_name=host_name.strip() or None,
                 started_at=started_at_value,
             )
-            set_private_room_tournament(
-                conn,
-                room_id,
-                tournament_id=tournament_id_value,
-                tournament_kind=tournament_kind,
-                stage_name=stage_name_value,
-            )
+            # Issue #569: アリーナの部屋は大会に紐付けない(編集欄にも出していない)
+            if arena_room_db.fetch_room(conn, room_id) is None:
+                set_private_room_tournament(
+                    conn,
+                    room_id,
+                    tournament_id=tournament_id_value,
+                    tournament_kind=tournament_kind,
+                    stage_name=stage_name_value,
+                )
         except ValueError:
             raise HTTPException(status_code=404, detail="専用部屋が見つかりません")
         finally:
@@ -3262,7 +3334,11 @@ def create_app(db_path: Path) -> FastAPI:
                 raise HTTPException(status_code=404, detail="専用部屋が見つかりません")
             conn = _connect(db_path)
             try:
-                context.update(room_setup_pages.members_form_context(conn, room_setup_pages.rows_from_form(form)))
+                context.update(
+                    room_setup_pages.members_form_context(
+                        conn, room_setup_pages.rows_from_form(form), arena=context["arena_room"] is not None
+                    )
+                )
             finally:
                 conn.close()
             context.update(
@@ -3283,10 +3359,12 @@ def create_app(db_path: Path) -> FastAPI:
         try:
             if fetch_private_room(conn, room_id) is None:
                 raise HTTPException(status_code=404, detail="専用部屋が見つかりません")
+            if arena_room_db.fetch_room(conn, room_id) is not None:
+                arena_room_db.check_member_count(len(members))
             room_member_db.replace_room_members(conn, room_id, members)
             # Issue #529: ゲーム内の名前が増えた・直ったら、まだ誰か決まっていない出場者を割り当て直す
             participant_db.reassign_room(conn, room_id)
-        except PlayerInputError as exc:
+        except (PlayerInputError, ArenaInputError) as exc:
             return _error(str(exc))
         finally:
             conn.close()

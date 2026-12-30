@@ -84,7 +84,28 @@
       unknownEl.textContent = unknown.length ? "プレイヤーDBに無い名前: " + unknown.join("、") : "";
     };
 
+    // Issue #569: アリーナの部屋の途中のセッションは、localStorageではなくDBに残す。
+    // 送信中に変わった分は、終わってから最新の内容をまとめて1回送る(順番が前後しないように)
+    var roomId = form.dataset.room;
+    var sending = false, pending = false;
+    var sendRoomDraft = function () {
+      if (sending) { pending = true; return; }
+      sending = true;
+      var body = new URLSearchParams();
+      winners().forEach(function (winner, index) { body.set("winner_" + (index + 1), String(winner)); });
+      body.set("held_at", document.getElementById("arena-held-at").value);
+      body.set("memo", document.getElementById("arena-memo").value);
+      fetch("/arena/rooms/" + roomId + "/draft", { method: "POST", body: body, keepalive: true }).then(
+        function (response) { setStatus(response.ok ? "" : "入力した内容を残せませんでした(ページを読み込み直してください)"); },
+        function () { setStatus("入力した内容を残せませんでした(システムが動いているか確認してください)"); }
+      ).then(function () {
+        sending = false;
+        if (pending) { pending = false; sendRoomDraft(); }
+      });
+    };
+
     var saveDraft = function () {
+      if (roomId) { sendRoomDraft(); return; }
       try {
         localStorage.setItem(DRAFT_KEY, JSON.stringify({
           names: nameInputs.map(function (input) { return input.value; }),
@@ -104,7 +125,7 @@
     // サーバーが内容を出していないとき(普通に開いたとき)だけ、入力途中の内容を戻す。
     // 保存直後は下書きを消す(保存した内容が次のセッションの下書きとして残らないように)
     try {
-      if (form.dataset.justSaved === "true") {
+      if (form.dataset.justSaved === "true" && form.dataset.keepDraft !== "true") {
         localStorage.removeItem(DRAFT_KEY);
       } else if (form.dataset.fromServer !== "true") {
         var draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
@@ -141,6 +162,7 @@
       });
     });
     document.getElementById("arena-memo").addEventListener("input", saveDraft);
+    if (roomId) document.getElementById("arena-held-at").addEventListener("change", saveDraft);
     document.getElementById("arena-memo").addEventListener("keydown", function (event) {
       if (event.key === "Enter") event.preventDefault();
     });
@@ -169,7 +191,7 @@
 
   Array.prototype.forEach.call(document.querySelectorAll(".arena-delete-form"), function (deleteForm) {
     deleteForm.addEventListener("submit", function (event) {
-      var message = deleteForm.dataset.label + " のセッションを削除しますか?\n(元に戻せません。レートも計算し直されます)";
+      var message = deleteForm.dataset.message || deleteForm.dataset.label + " のセッションを削除しますか?\n(元に戻せません。レートも計算し直されます)";
       if (!window.confirm(message)) event.preventDefault();
     });
   });

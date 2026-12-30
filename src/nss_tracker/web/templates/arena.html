@@ -16,8 +16,34 @@
   {% if status_message %}<p class="arena-message">{{ status_message }}</p>{% endif %}
   {% if error %}<p class="arena-message arena-message-error">{{ error }}</p>{% endif %}
 
-  <form method="post" action="/arena" id="arena-form" data-from-server="{{ 'true' if from_server else 'false' }}" data-just-saved="{{ 'true' if just_saved else 'false' }}">
-    {{ arena_sheet(rows, rounds, true) }}
+  {% if room %}
+  {# Issue #569: アリーナの部屋の途中のセッション。名前は部屋のメンバー、入力はその場でDBに残す #}
+  <div class="arena-room-head">
+    <span class="arena-room-badge">アリーナの部屋</span>
+    <a href="/private-rooms/{{ room.id }}">{{ room.label }}</a>
+    <span class="arena-note">名前は部屋のメンバーの並び順です(直すときは部屋のページの「メンバーを編集」)。入力した内容は自動で残ります。</span>
+    <a href="/arena">部屋を使わずに入力する</a>
+  </div>
+  {% elif unfinished_rooms %}
+  <section class="arena-unfinished">
+    <h2>途中のアリーナの部屋</h2>
+    {% for item in unfinished_rooms %}
+    <div class="arena-unfinished-row">
+      <a href="/arena?room={{ item.id }}">{{ item.label }}</a>
+      <span class="arena-note">{{ item.progress }}</span>
+      {% if item.is_current %}<span class="arena-room-badge">記録中</span>{% else %}
+      <form method="post" action="/arena/rooms/{{ item.id }}/discard" class="arena-delete-form" data-message="{{ item.label }} の途中のセッションを「記録しない」にしますか?
+この一覧と設定画面の「続き」に出なくなります(試合の記録は残ります)。">
+        <button type="submit" class="arena-link-danger">記録しない</button>
+      </form>{% endif %}
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <form method="post" action="/arena" id="arena-form"{% if room %} data-room="{{ room.id }}"{% endif %} data-keep-draft="{{ 'true' if saved_from_room else 'false' }}" data-from-server="{{ 'true' if from_server else 'false' }}" data-just-saved="{{ 'true' if just_saved else 'false' }}">
+    {% if room %}<input type="hidden" name="room_id" value="{{ room.id }}">{% endif %}
+    {{ arena_sheet(rows, rounds, true, room is not none) }}
     <datalist id="arena-player-names">{% for name in player_names %}<option value="{{ name }}"></option>{% endfor %}</datalist>
 
     <div class="arena-rounds" id="arena-rounds">

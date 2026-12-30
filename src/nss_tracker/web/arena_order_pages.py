@@ -9,6 +9,7 @@ OBSには載せない。/arenaから開く。
 - 同じ入力欄から「この並びを観測として記録」もできる(アリーナ以外の部屋で見た並び用。
   アリーナのセッションの並びは保存時に自動で推定に入る、`database/arena_order.py`参照)
 - 全体の順序(層)、前後が矛盾している人たち、2人の間の関係、関係のグラフ、最近の並びを出す
+- /adminでアリーナの新しい部屋を選んでいるときは、部屋の設定画面(参加者8人の入力)へも渡せる(Issue #569)
 - 予測はURLのクエリ(`?p=..`を8つ)で持つ(何も保存しない)
 - 自動更新はしない
 """
@@ -17,11 +18,13 @@ import logging
 import sqlite3
 from pathlib import Path
 from typing import Callable, Optional
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from nss_tracker import private_room
 from nss_tracker.arena import order
 from nss_tracker.arena.order import OrderInputError
 from nss_tracker.database import arena_order as order_db
@@ -176,6 +179,10 @@ def register_routes(
             if entries and entries[0][0] != 0:
                 error = error or "1番目(部屋主)が空欄です。入力した中で最初の人を部屋主として扱っていません"
 
+        room_setup_url = None
+        if results and private_room.get_arena_selection() == private_room.ArenaSelection(None):
+            room_setup_url = "/private-rooms/new?" + urlencode([("p", item["name"]) for item in results])
+
         path = None
         if path_from in names and path_to in names and path_from != path_to:
             forward = order.find_path(pairs, path_from, path_to)
@@ -194,6 +201,7 @@ def register_routes(
             "arena_css_version": static_asset_version("arena.css"),
             "inputs": inputs,
             "results": results,
+            "room_setup_url": room_setup_url,
             "transfer_names": [item["name"] for item in results] if results else [],
             "layers": [
                 [{"name": names.get(member, "?"), "contra": member in contra} for member in layer] for layer in layers

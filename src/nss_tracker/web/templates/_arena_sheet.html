@@ -1,6 +1,7 @@
 {# Issue #554: アリーナの集計表。元のNSS-Order-Estimator(ArenaView.axaml)の見た目を再現する。
-   セルの大きさ・色・罫線はarena.css参照。editable=trueなら名前を入力欄にする #}
-{% macro arena_sheet(rows, rounds, editable) %}
+   セルの大きさ・色・罫線はarena.css参照。editable=trueなら名前を入力欄にする。
+   names_locked=trueなら書き換えられない入力欄にする(アリーナの部屋。名前は部屋のメンバーのため、Issue #569) #}
+{% macro arena_sheet(rows, rounds, editable, names_locked=false) %}
 <div class="arena-sheet" id="arena-sheet">
   <div class="arena-table" id="arena-table">
     <div class="arena-row">
@@ -12,7 +13,7 @@
     {% for row in rows %}
     <div class="arena-row" data-slot="{{ row.slot }}">
       <div class="arena-name"><div>
-        {% if editable %}<input type="text" class="arena-name-input" name="name_{{ row.slot }}" value="{{ row.name }}" placeholder="{{ row.placeholder }}" list="arena-player-names" autocomplete="off" spellcheck="false" aria-label="スロット{{ row.slot + 1 }}のプレイヤー">
+        {% if editable %}<input type="text" class="arena-name-input" name="name_{{ row.slot }}" value="{{ row.name }}" placeholder="{{ row.placeholder }}" list="arena-player-names" autocomplete="off" spellcheck="false" aria-label="スロット{{ row.slot + 1 }}のプレイヤー"{% if names_locked %} readonly{% endif %}>
         {% else %}<span class="arena-name-text">{{ row.name }}</span>{% endif %}
       </div></div>
       {% for cell in row.cells %}<div class="arena-cell arena-team-{{ cell.team }}" data-team="{{ cell.team }}">{% if cell.won %}1{% endif %}</div>{% endfor %}

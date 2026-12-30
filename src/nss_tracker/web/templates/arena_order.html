@@ -51,6 +51,8 @@
         <p class="arena-note">同じ番号(色の帯)の人どうしは、前後がまだ分かっていません(入力した順に並べています)。</p>
         <div class="arena-actions">
           <button type="button" class="arena-save" id="arena-order-transfer" data-names='{{ transfer_names | tojson }}'>アリーナ集計へ渡す</button>
+          {# Issue #569: /adminでアリーナの新しい部屋を選んでいるときだけ、部屋の設定画面へも渡せる #}
+          {% if room_setup_url %}<a class="arena-sub arena-order-to-room" href="{{ room_setup_url }}">アリーナの部屋の設定へ渡す</a>{% endif %}
         </div>
         {% else %}
         <p class="arena-note">名前を入れて「並び順を予測」を押すと、ここに出ます。</p>
