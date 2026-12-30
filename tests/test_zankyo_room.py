@@ -23,7 +23,7 @@ from nss_tracker.state.match_state import GoalEvent, LiveMatchView, MatchResult
 from nss_tracker.timeutil import JST
 from nss_tracker.room_scenes import RoomSceneSync
 from nss_tracker.tournaments import core
-from nss_tracker.tournaments.zankyo_01 import OBS_SCENES, rules, store
+from nss_tracker.tournaments.zankyo_01 import OBS_SCENES, pages, practice, rules, store
 from nss_tracker.web.server import create_app
 
 _BASE_TIME = datetime(2027, 1, 10, 21, 0, tzinfo=JST)
@@ -105,6 +105,17 @@ class _Room:
     def state(self):
         return self.client.get("/api/tournaments/zankyo_01/hp").json()["state"]
 
+    def frame(self):
+        return self.client.get("/api/tournaments/zankyo_01/frame").json()["state"]
+
+    def load(self):
+        return store.load_room(self.conn, self.room_id)
+
+    def set_kind(self, kind):
+        self.conn.execute("UPDATE private_rooms SET tournament_kind = ? WHERE id = ?", (kind, self.room_id))
+        self.conn.commit()
+        private_room.set_tournament_selection(TournamentSelection(self.tournament_id, kind, self.room_id))
+
     def hp(self):
         state = self.state()
         return state["sides"]["mine"]["hp"], state["sides"]["opponent"]["hp"]
@@ -119,6 +130,7 @@ class _Room:
 def room(tmp_path, monkeypatch):
     monkeypatch.setattr("nss_tracker.config._current_room_type", "private")
     monkeypatch.setattr(match_activity, "_in_progress", False)
+    monkeypatch.setattr(practice, "_ended", None)
     monkeypatch.setenv("ALLOWED_PLAYERS", "")
     monkeypatch.setenv("GOAL_RECORD_MODE", "involved")
     yield (value := _Room(tmp_path))
@@ -306,24 +318,107 @@ def test_player_names_are_not_sent_to_the_widget(room):
 
 def test_rounds_list_the_current_bout(room):
     """Issue #566: 配信の枠に出す試合ごとの記録。計算に入れない試合・決着した前の対戦は出さない。"""
-    assert room.state()["rounds"] == []
+    room.set_kind("main")
+    assert room.frame()["rounds"] == []
     first = room.save(1, 0, [_goal(1, "たろう", "mine")], (1, 0))
     room.publish(2, 10, [_goal(1, "ミケ", "opponent")])
-    rounds = room.state()["rounds"]
-    assert [(r["number"], r["live"], r["score"]) for r in rounds] == [(1, False, [1, 0]), (2, True, None)]
+    rounds = room.frame()["rounds"]
+    # 2試合目はまだスコアを読めていないため、ゴールから数える
+    assert [(r["number"], r["live"], r["score"]) for r in rounds] == [(1, False, [1, 0]), (2, True, [0, 1])]
     assert rounds[-1]["hp"] == {side: room.state()["sides"][side]["hp"] for side in ("mine", "opponent")}
-    assert not any(name in room.client.get("/api/tournaments/zankyo_01/hp").text for name in MINE + OPPONENT)
     live_match.clear()
     room.post("settings", match_id=first, not_counted="on")
-    assert room.state()["rounds"] == []
+    assert room.frame()["rounds"] == []
 
 
-@pytest.mark.parametrize("view", ["match", "between"])
-def test_frame_pages_mark_the_game_area_only_for_checking(room, view):
-    page = f"/overlay/zankyo_01/{view}"
-    assert "ゲーム画面(" not in room.client.get(page).text
+def test_main_room_frame_has_no_player_names(room):
+    room.set_kind("main")
+    room.save(1, 0, [_goal(1, "たろう", "mine")])
+    text = room.client.get("/api/tournaments/zankyo_01/frame").text
+    assert not any(name in text for name in MINE + OPPONENT)
+    assert "practice" not in room.frame()
+
+
+def test_item_is_used_only_after_its_match(room):
+    room.set_kind("main")
+    item = {"item_mine": "attack", "item_opponent": "heal", "incident": "drop_host_mine"}
+    assert room.frame()["used"] == {"mine": None, "opponent": None}
+    room.post("settings", slot="current", live_no="", **item)
+    room.publish(1, 0, [])
+    state = room.frame()
+    assert (state["sides"]["mine"]["item"], state["used"]["mine"]) == ("attack", None)
+    room.save(1, 0, [])
+    state = room.frame()
+    # 部屋が落ちた試合では、部屋主でない側のアイテムは復活する
+    assert (state["sides"]["mine"]["item"], state["used"]) == (None, {"mine": "attack", "opponent": None})
+    assert state["rounds"][0]["items"] == {"mine": "attack", "opponent": "heal"}
+
+
+def test_practice_totals_ignore_bouts(room):
+    """Issue #582: HPが0になった後・5試合を超えた後のゴールも、ダメージの累計に入る。"""
+    for number in range(1, 8):
+        goals = [_goal(1, "ポチ", "opponent"), _goal(2, "ポチ", "opponent"), _goal(3, "たろう", "mine")]
+        room.save(number, number * 10, goals)
+    room.publish(8, 80, [_goal(1, None, "mine", own=True)])
+    data = room.frame()["practice"]
+    assert (data["current"], len(data["matches"])) == (8, 8)
+    assert data["record"] == {"win": 7, "lose": 0, "draw": 0}  # 進行中の試合は数えない
+    assert data["matches"][0] == {"number": 1, "live": False, "result": "win", "score": [1, 2], "damage": [8, 60]}
+    mine, opponent = data["damage"]["mine"], data["damage"]["opponent"]
+    assert (mine["total"], mine["own_goal"], opponent["total"]) == (7 * 8 + 8, 8, 7 * 60)
+    assert mine["players"][0] == {"name": "たろう", "damage": 56}
+    assert [row["name"] for row in opponent["players"]] == OPPONENT  # 得点していない人も出す
+
+
+def test_practice_skips_uncounted_matches_and_numbers_the_next_one(room):
+    first = room.save(1, 0, [_goal(1, "たろう", "mine")])
+    room.save(2, 10, [])
+    room.post("settings", match_id=first, not_counted="on")
+    data = room.frame()["practice"]
+    assert (data["current"], [m["score"] for m in data["matches"]]) == (2, [[0, 0]])
+    assert data["damage"]["mine"]["total"] == 0
+
+
+def test_practice_rows_are_limited(room):
+    data = room.load()
+    extra = {player_id: 10 * index for index, player_id in enumerate(room.ids.values(), start=1)}
+    rows = practice._player_rows(data, [], "mine", extra)
+    assert len(rows) == practice.MAX_PLAYER_ROWS
+    assert rows[-1] == {"name": "ほか", "damage": 10 + 20 + 30 + 40}
+    assert sum(row["damage"] for row in rows) == sum(extra.values())
+
+
+def test_ending_practice_shows_all_matches_until_the_next_one(room):
+    assert room.post("practice", status=400, ended="1")["error"]  # まだ試合が無い
+    room.publish(1, 0, [])
+    assert "試合中" in room.post("practice", status=400, ended="1")["error"]
+    room.save(1, 0, [])
+    room.post("practice", ended="1")
+    assert room.frame()["practice"]["ended"]
+    assert "練習に戻る" in room.client.get(room.base).text
+    room.post("practice", ended="")
+    assert not room.frame()["practice"]["ended"]
+    room.post("practice", ended="1")
+    room.save(2, 10, [])  # 途中の状態を一度も読まれないまま次の試合が終わっても戻る
+    assert not room.frame()["practice"]["ended"]
+    assert "練習を終わる" in room.client.get(room.base).text
+
+
+def test_main_room_has_no_end_button(room):
+    room.set_kind("main")
+    room.save(1, 0, [])
+    assert "練習を終わる" not in room.client.get(room.base).text
+    assert room.post("practice", status=400, ended="1")["error"]
+
+
+def test_frame_page_works_with_and_without_local_images(room, monkeypatch):
+    page = "/overlay/zankyo_01/frame"
     text = room.client.get(page + "?debug_bg=1").text
     assert "ゲーム画面(" in text and "latest=1" in text
+    monkeypatch.setattr(pages, "_local_image_url", lambda name: None)
+    text = room.client.get(page).text
+    assert "ゲーム画面(" not in text and "latest=1" not in text
+    assert "zf-logo" not in text and '"image": null' in text
 
 
 def test_obs_scenes_follow_the_selected_room(room, monkeypatch):
