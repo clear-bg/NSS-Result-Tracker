@@ -462,6 +462,20 @@ Nintendo Switch Sports「サッカー」のプレイ映像をキャプチャー�
 - **手で記録した観測に入っているプレイヤーは`/players`から削除できない**
 - 自動更新はしない
 
+#### /adminでアリーナの部屋を始める(Issue #569、親Issue #568)
+
+`/admin`で専用部屋を選んだときの「部屋の種類」に**アリーナ**を足し、専用部屋のまとまり(#506)とアリーナのセッションを結び付けた。勝利チームの自動入力は#570、専用のOBSシーンは#571で扱う。**`/arena`だけで手入力する従来の使い方は残す**(アリーナは勝敗が決していそうなら試合の途中で次の設定画面へ移ることが多く、結果画面まで行かないことがあるため、自動入力は手入力の上に足す形にする)。
+
+- **1部屋=1セッション(14ラウンド)。** 続けてもう1セット遊ぶときも新しい部屋を作る(ユーザーとの相談で決定)
+- **途中のセッションは`arena_sessions`に入れず、別のテーブル(`arena_rooms`・`arena_room_rounds`、`database/arena_rooms.py`)に持つ。** レート・戦績・並び順の推定が途中の内容を数えないようにするため。保存すると`arena_sessions`に入り、`arena_rooms.session_id`で結び付く。保存したセッションを削除すると途中の状態に戻る
+- `arena_rooms`に行がある部屋がアリーナの部屋。参加者は部屋のメンバー(#528)をそのまま使い、入力欄の並び順がアリーナの並び順(1番目が部屋主)になる
+- **選び方・記録先の決まりは大会の部屋(#519)と同じ**: 「新しい部屋」か「続き」(まだ保存していない部屋)を選ぶ、時間の空き・再起動では部屋を分けない、試合の処理中は変えられない、選んでいる間は「新しい専用部屋を始める」を出さない。選択は`private_room.py`の`ArenaSelection`に持ち、大会とは同時に選べない
+- **部屋の設定画面**では参加者8人を並び順どおりに入力する(8行固定、8人そろわないと作れない)。並び順の推定(`/arena/order`)の予測は「アリーナの部屋の設定へ渡す」で入れられる(アリーナの新しい部屋を選んでいるときだけ出す)。部屋を作らずに試合が始まった場合は、メンバーが空欄のアリーナの部屋を自動で作る
+- **`/arena?room=N`でその部屋の表を入力する。** 名前は部屋のメンバーで書き換えられず、勝利チーム・開催日時・メモは入力のたびにDBへ残す(localStorageの下書きは使わない)。`/arena`には途中の部屋の一覧を出し、途中でやめたものは「記録しない」で一覧と「続き」から外せる(部屋・試合は残る)
+- **`/private-rooms`の一覧・合計には入れない**(大会の部屋と同じ、ユーザーとの相談で決定)。`/arena`の途中の一覧・セッションの詳細から部屋のページへたどる。大会への紐付け・部屋をつなげる操作はできず、分けた部屋は普通の専用部屋になる
+- **ランクを賭けた試合の検知(#506)**: アリーナの14試合が終わる前に検知したら**WARNINGを出すだけで、野良へは切り替えない**(アリーナの途中で野良に行くことはなく、誤検知と考えられるため、ユーザーとの相談で決定)。終わった後は従来どおり野良へ切り替え、アリーナの選択は忘れる(大会と違い、続きを選び直す必要が無いため)
+  - 「終わった」の判定は、保存済み・14ラウンド入力済み・部屋の記録対象の試合が14件以上のどれか(`ArenaRoom.is_finished`)。記録されなかった試合があり、手入力もまだのときは「途中」とみなす(その場合は`/admin`で自分で野良に切り替える)
+
 ### 起動時の設定確認ゲート(`startup_gate.py`、Issue #379)
 
 「システムを起動できたこと自体に満足してしまい、専用部屋で遊ぶ日でも`room_type`を`random`のまま起動しっぱなしにしてしまう」といった設定忘れを防ぐため、起動直後は`/admin`・`/rank-entry`のWebダッシュボードだけを開き、OBS Virtual Camera・OBS(obs-websocket)・YouTube連携への実際の接続は`/admin`のフォームを送信するまで一切行わない。
@@ -869,7 +883,7 @@ src/
     ├── detection/          # 画像解析ロジック(banner.py: 勝敗バナー判定, rank_ocr.py: ランクOCR, motion.py: ピクセル差分監視, match_end.py: 「試合終了」バナー検知, matchmaking.py: VS画面検知, vs_rank.py: VS画面ランクOCR, team_color.py: チームカラー検知, virtual_camera.py: OBS仮想カメラのプレースホルダー画像検知, center_score.py: ゴール後の中央スコア表示の読み取り, vs_name.py: VS画面の名前タグの読み取り)
     ├── detection_config.py # detection/配下のROI・色閾値をconfig/detection.tomlから読み込むローダー
     ├── state/              # 試合の状態遷移(バナー表示→ランクアニメ→確定→暗転→マッチング)の管理
-    ├── database/           # SQLiteへの読み書き(db.py: 試合・ゴール等, startup_backup.py: 起動時の自動バックアップ(Issue #481), players.py: プレイヤーDB(Issue #517), tournaments.py: 大会・エントリー(Issue #518), room_members.py: 専用部屋のメンバー(Issue #528), participants.py: 試合ごとの出場者(Issue #529)・得点/アシストの結び付け(Issue #530), lineups.py: 大会の部屋の出場メンバーと交代(Issue #536), goal_sides.py: ゴールがどちらの得点か・ゴールの手直し(Issue #522), vs_screenshots.py: VS画面のスクリーンショットと試合の紐付け(Issue #525), arena.py: アリーナのシーズン・セッション(Issue #553), arena_order.py: 並び順の観測データ(Issue #557))
+    ├── database/           # SQLiteへの読み書き(db.py: 試合・ゴール等, startup_backup.py: 起動時の自動バックアップ(Issue #481), players.py: プレイヤーDB(Issue #517), tournaments.py: 大会・エントリー(Issue #518), room_members.py: 専用部屋のメンバー(Issue #528), participants.py: 試合ごとの出場者(Issue #529)・得点/アシストの結び付け(Issue #530), lineups.py: 大会の部屋の出場メンバーと交代(Issue #536), goal_sides.py: ゴールがどちらの得点か・ゴールの手直し(Issue #522), vs_screenshots.py: VS画面のスクリーンショットと試合の紐付け(Issue #525), arena.py: アリーナのシーズン・セッション(Issue #553), arena_rooms.py: アリーナの部屋と途中のセッション(Issue #569), arena_order.py: 並び順の観測データ(Issue #557))
     ├── obs_control.py      # obs-websocket経由のOBSシーン自動切り替え(Issue #83)
     ├── tournament_scenes.py # 大会を選んでいる間だけ、大会用のOBSシーンを使う(Issue #566)
     ├── manual_match.py     # 記録漏れ試合の手動追加の入力検証・挿入位置の判定(Issue #489、DB/Webに依存しない純粋な処理)
@@ -881,7 +895,7 @@ src/
     ├── live_match.py       # 進行中の試合の内容の検知ループ→Webへの受け渡し(Issue #522)
     ├── lineups.py          # 大会の部屋の出場メンバーと交代の当てはめ・検証(Issue #536、DB/Webに依存しない純粋な処理)
     ├── vs_screenshots.py   # 専用部屋・大会のVS画面のスクリーンショットの保存(Issue #525)
-    ├── private_room.py     # 専用部屋の区切り(新しい部屋の要求・ランクを賭けた試合での野良への自動切り替え、Issue #506。設定画面で作った部屋、Issue #528)
+    ├── private_room.py     # 専用部屋の区切り(新しい部屋の要求・ランクを賭けた試合での野良への自動切り替え、Issue #506。設定画面で作った部屋、Issue #528。大会・アリーナの部屋の選択、Issue #519/#569)
     ├── rank_estimate.py    # 過去の試合からのランク推定値の計算(Issue #486、DB/Webに依存しない純粋な計算)
     ├── rank_warnings.py    # 手動入力されたランク値の矛盾検出(Issue #407、DB/Webに依存しない純粋な判定)
     ├── virtual_camera_status.py # OBS仮想カメラから実際の映像が届いているかの監視(Issue #470)
