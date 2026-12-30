@@ -14,6 +14,9 @@
 
 外部キー制約は有効化していないため、削除は関連する行もこのモジュールで消す。
 アリーナのセッションに入っているプレイヤーは、プレイヤーDBから削除できない(`players.delete_player`)。
+
+ここに入るのは8人・14ラウンドが埋まったセッションだけ。アリーナの部屋の途中のセッションは
+`arena_rooms.py`(Issue #569)が別のテーブルに持つ。
 """
 
 import logging
@@ -350,6 +353,8 @@ def delete_session(conn: sqlite3.Connection, session_id: int) -> None:
         conn.execute("DELETE FROM arena_rounds WHERE session_id = ?", (session_id,))
         conn.execute("DELETE FROM arena_session_players WHERE session_id = ?", (session_id,))
         conn.execute("DELETE FROM arena_sessions WHERE id = ?", (session_id,))
+        # Issue #569: アリーナの部屋から保存したセッションなら、部屋を途中の状態に戻す
+        conn.execute("UPDATE arena_rooms SET session_id = NULL WHERE session_id = ?", (session_id,))
     # 削除後に内容を追えるよう、消した内容を残す(db.delete_matchと同じ考え方)
     logger.info(
         "アリーナのセッションを削除しました: id=%d season_id=%d held_at=%s players=%s winners=%s",

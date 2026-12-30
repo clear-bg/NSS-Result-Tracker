@@ -90,6 +90,7 @@ from nss_tracker.config import (
 from nss_tracker import manual_match, private_room, rank_estimate
 from nss_tracker.database import arena as arena_db
 from nss_tracker.database import arena_order as arena_order_db
+from nss_tracker.database import arena_rooms as arena_room_db
 from nss_tracker.database import goal_sides as goal_side_db
 from nss_tracker.database import lineups as lineup_db
 from nss_tracker.database import participants as participant_db
@@ -810,6 +811,8 @@ def connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     # Issue #553: アリーナ(シーズン・セッション)
     arena_db.ensure_schema(conn)
     arena_order_db.ensure_schema(conn)
+    # Issue #569: アリーナの部屋と途中のセッション
+    arena_room_db.ensure_schema(conn)
     logger.info("DBに接続しました: %s", Path(db_path).resolve())
     return conn
 
@@ -1205,13 +1208,17 @@ def create_private_room_from_setup(
     host_name: Optional[str],
     members: list["room_member_db.MemberInput"],
     tournament: Optional["private_room.TournamentSelection"] = None,
+    arena: bool = False,
 ) -> int:
     """部屋の設定画面(/private-rooms/new、Issue #528)から部屋を作り、idを返す。
 
     メンバーの入力に誤りがあればPlayerInputErrorで、その場合は部屋を作らない。
     以後の専用部屋の試合はこの部屋に入る(普通の専用部屋はprivate_room.set_active_room、
     大会の新しい部屋はprivate_room.bind_tournament_roomで選択に書き戻す)。
+    Issue #569: arenaならアリーナの部屋にする(メンバーは8人必須、違えばArenaInputError)。
     """
+    if arena:
+        arena_room_db.check_member_count(len(members))
     # メンバーを先に検証する(誤りがあれば部屋を作らない)
     room_member_db.validate_room_members(conn, members)
     if tournament is not None:
@@ -1225,10 +1232,14 @@ def create_private_room_from_setup(
         "UPDATE private_rooms SET title = ?, host_name = ?, setup_at = ?, updated_at = ? WHERE id = ?",
         (title, host_name, now, now, room_id),
     )
+    if arena:
+        arena_room_db.create(conn, room_id)
     conn.commit()
     room_member_db.replace_room_members(conn, room_id, members)
     if tournament is not None:
         private_room.bind_tournament_room(room_id)
+    elif arena:
+        private_room.bind_arena_room(room_id)
     else:
         private_room.set_active_room(room_id)
     logger.info(
@@ -1237,7 +1248,7 @@ def create_private_room_from_setup(
         title,
         host_name,
         len(members),
-        f"(大会 tournaments.id={tournament.tournament_id} {tournament.kind})" if tournament is not None else "",
+        f"(大会 tournaments.id={tournament.tournament_id} {tournament.kind})" if tournament is not None else "(アリーナ)" if arena else "",
     )
     return room_id
 
@@ -1250,24 +1261,31 @@ def _assign_private_room_for_new_match(conn: sqlite3.Connection, session_id: Opt
     private_room.py参照)が立っている場合は、新しい部屋を作る。
 
     Issue #519: /adminで大会の部屋を選んでいれば、それに従う(_assign_tournament_room)。
-    普通の専用部屋は、大会の部屋を飛ばして最後に普通の専用部屋の試合が入った部屋を使う。
+    Issue #569: アリーナの部屋も同じ(_assign_arena_room)。
+    普通の専用部屋は、大会・アリーナの部屋を飛ばして最後に普通の専用部屋の試合が入った部屋を使う。
     """
     selection = private_room.get_tournament_selection()
     if selection is not None:
         return _assign_tournament_room(conn, session_id, selection)
+    arena_selection = private_room.get_arena_selection()
+    if arena_selection is not None:
+        return _assign_arena_room(conn, session_id, arena_selection)
     start_new = private_room.consume_new_room_request()
     active_room_id = private_room.get_active_room()
     if not start_new and active_room_id is not None:
-        # Issue #528: 部屋の設定画面で作った部屋(大会の部屋でないものだけ)
+        # Issue #528: 部屋の設定画面で作った部屋(大会・アリーナの部屋でないものだけ)
         row = conn.execute(
-            "SELECT id FROM private_rooms WHERE id = ? AND tournament_id IS NULL", (active_room_id,)
+            "SELECT r.id FROM private_rooms r WHERE r.id = ? AND r.tournament_id IS NULL "
+            f"AND {arena_room_db.NOT_ARENA_SQL}",
+            (active_room_id,),
         ).fetchone()
         if row is not None:
             return row["id"]
     if not start_new:
         row = conn.execute(
             "SELECT m.private_room_id FROM matches m JOIN private_rooms r ON r.id = m.private_room_id "
-            "WHERE m.session_id IS ? AND r.tournament_id IS NULL ORDER BY m.id DESC LIMIT 1",
+            f"WHERE m.session_id IS ? AND r.tournament_id IS NULL AND {arena_room_db.NOT_ARENA_SQL} "
+            "ORDER BY m.id DESC LIMIT 1",
             (session_id,),
         ).fetchone()
         if row is not None:
@@ -1313,13 +1331,30 @@ def _assign_tournament_room(
     return room_id
 
 
+def _assign_arena_room(
+    conn: sqlite3.Connection, session_id: Optional[int], selection: "private_room.ArenaSelection"
+) -> int:
+    """/adminで選んだアリーナの部屋を返す。部屋をまだ作っていなければ作る(Issue #569)。
+
+    部屋の設定画面で「部屋を作成」を押さないまま試合を記録した場合の部屋は、参加者が空欄のまま
+    になる(部屋のページで後から入力する)。大会の部屋と同じく、アプリの再起動では部屋を分けない。
+    """
+    if selection.room_id is not None and arena_room_db.fetch_room(conn, selection.room_id) is not None:
+        return selection.room_id
+    room_id = _create_private_room(conn, session_id)
+    arena_room_db.create(conn, room_id)
+    private_room.bind_arena_room(room_id)
+    logger.info("アリーナの新しい部屋として記録を始めます: private_rooms.id=%d", room_id)
+    return room_id
+
+
 def _find_private_room_to_join(conn: sqlite3.Connection, match_id: int) -> Optional[int]:
     """既存の試合を専用部屋に直したとき、入れる部屋を探す(Issue #506)。
 
     同じ起動の中で、直前の専用部屋の試合の部屋、無ければ直後の試合の部屋を使う。
     ただし試合の時刻がPRIVATE_ROOM_JOIN_MAX_GAP_MINUTES以上離れている部屋には入れない。
     入れる部屋が無ければNoneを返す(呼び出し元が新しい部屋を作る)。
-    Issue #519: 大会の部屋には自動で入れない(大会の部屋へは部屋のページで直す)。
+    Issue #519/#569: 大会・アリーナの部屋には自動で入れない(大会の部屋へは部屋のページで直す)。
     """
     target = conn.execute("SELECT session_id, detected_at FROM matches WHERE id = ?", (match_id,)).fetchone()
     target_at = _parse_detected_at(target["detected_at"])
@@ -1328,6 +1363,7 @@ def _find_private_room_to_join(conn: sqlite3.Connection, match_id: int) -> Optio
             f"SELECT m.private_room_id, m.detected_at FROM matches m "
             f"JOIN private_rooms r ON r.id = m.private_room_id "
             f"WHERE m.session_id IS ? AND m.id {comparison} ? AND r.tournament_id IS NULL "
+            f"AND {arena_room_db.NOT_ARENA_SQL} "
             f"ORDER BY m.id {order} LIMIT 1",
             (target["session_id"], match_id),
         ).fetchone()
@@ -1550,7 +1586,8 @@ def fetch_private_rooms(
     tournament_idを渡すとその大会の部屋を返し、tournament_kindで練習/本番に絞れる。
     """
     if tournament_id is None:
-        where, params = "WHERE r.tournament_id IS NULL ", ()
+        # Issue #569: アリーナの部屋も/private-roomsの一覧・合計に入れない(/arenaからたどる)
+        where, params = f"WHERE r.tournament_id IS NULL AND {arena_room_db.NOT_ARENA_SQL} ", ()
     elif tournament_kind is None:
         where, params = "WHERE r.tournament_id = ? ", (tournament_id,)
     else:
@@ -1616,6 +1653,7 @@ def split_private_room(conn: sqlite3.Connection, room_id: int, from_match_id: in
     記録対象外の試合も、試合の順番(id)どおりに一緒に移す。新しい部屋のタイトル・主催者・
     開始時刻は空欄で始める(別の部屋なら主催者も違うことが多いため)。元の部屋の入力内容は残す。
     分けられるのは部屋の記録対象の試合のうち2試合目以降だけ(どちらの部屋にも試合が残るように)。
+    Issue #569: アリーナの部屋から分けた部屋は、普通の専用部屋になる(1部屋=1セッションのため)。
     """
     visible_ids = [row["id"] for row in fetch_private_room_matches(conn, room_id)]
     if from_match_id not in visible_ids:
@@ -1772,6 +1810,8 @@ def set_private_room_tournament(
     else:
         if conn.execute("SELECT 1 FROM tournaments WHERE id = ?", (tournament_id,)).fetchone() is None:
             raise ValueError(f"tournaments.id={tournament_id} が見つかりません")
+        if arena_room_db.fetch_room(conn, room_id) is not None:
+            raise ValueError("アリーナの部屋は大会に紐付けられません")
         if tournament_kind not in ("practice", "main"):
             raise ValueError(f"部屋の区分が正しくありません: {tournament_kind}")
         if tournament_kind != "main":

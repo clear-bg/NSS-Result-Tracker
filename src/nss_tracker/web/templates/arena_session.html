@@ -12,6 +12,7 @@
   <a class="arena-back" href="/arena?season={{ session.season_id }}">← アリーナ集計へ戻る</a>
   <h1>{{ session.held_at }} <span class="arena-heading-sub">{{ session.season_name }}</span></h1>
   <p class="arena-summary">{{ session.summary }}</p>
+  {% if room_id %}<p class="arena-note"><a href="/private-rooms/{{ room_id }}">このセッションの部屋(試合の記録)を開く</a></p>{% endif %}
   {% if status_message %}<p class="arena-message">{{ status_message }}</p>{% endif %}
 
   {{ arena_sheet(rows, rounds, false) }}

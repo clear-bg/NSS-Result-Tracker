@@ -32,7 +32,10 @@
     {% include "_room_lineup_form.html" %}
     <p class="pr-note">交代は部屋のページで記録します。選ばなければ、最初の試合のVS画面で4人とも決まったチームの出場者を最初の出場メンバーにします。</p>
     {% endif %}
-    {% if tournament_label %}<p class="pr-note">メンバーを空欄のまま作成すると、大会のエントリーのメンバーを候補にします。</p>{% endif %}
+    {% if arena_members %}
+    {# Issue #569: アリーナの部屋。並び順がそのままアリーナのチーム分けの表の順になる #}
+    <p class="pr-note">参加者8人を、アリーナの並び順(1番目が部屋主)で入力してください。<a href="/arena/order">並び順の推定</a>で予測した順を入れることもできます。</p>
+    {% elif tournament_label %}<p class="pr-note">メンバーを空欄のまま作成すると、大会のエントリーのメンバーを候補にします。</p>{% endif %}
     {% include "_room_members_form.html" %}
     <div class="rm-submit">
       {% if startup %}<span class="rm-submit-note">作成するとOBSへの接続を始めます。</span>{% endif %}

@@ -82,9 +82,10 @@
           <div class="admin-subfield">
             <label for="room_mode">部屋の種類</label>
             <select id="room_mode" name="room_mode">
-              <option value="normal" {% if not tournament_selection %}selected{% endif %}>普通の専用部屋</option>
+              <option value="normal" {% if not tournament_selection and not arena_selected %}selected{% endif %}>普通の専用部屋</option>
               <option value="practice" {% if tournament_selection and tournament_selection.kind == "practice" %}selected{% endif %}>大会練習</option>
               <option value="main" {% if tournament_selection and tournament_selection.kind == "main" %}selected{% endif %}>大会本番</option>
+              <option value="arena" {% if arena_selected %}selected{% endif %}>アリーナ</option>
             </select>
           </div>
           <div class="admin-subfield" id="tournament-fields" hidden>
@@ -97,6 +98,17 @@
             <label for="tournament_room">部屋</label>
             <select id="tournament_room" name="tournament_room"></select>
             <p class="admin-private-room-hint" id="tournament-room-hint"></p>
+          </div>
+          {# Issue #569: アリーナの部屋(1部屋=1セッション)。「続き」はまだ保存していない部屋だけを出す #}
+          <div class="admin-subfield" id="arena-fields" hidden>
+            <label for="arena_room">部屋</label>
+            <select id="arena_room" name="arena_room">
+              <option value="new">新しい部屋</option>
+              {% for item in arena_rooms.rooms %}
+              <option value="{{ item.id }}" {% if arena_rooms.selected == item.id %}selected{% endif %}>続き: {{ item.label }}</option>
+              {% endfor %}
+            </select>
+            <p class="admin-private-room-hint" id="arena-room-hint"></p>
           </div>
           <p class="admin-field-error" id="tournament-none" hidden>まだ終わっていない大会がありません。<a href="/tournaments" target="_blank" rel="noopener">大会</a>のページで登録してください。</p>
           <input type="hidden" name="tournament_selection_rendered" value="{{ tournament_selection_value }}">
@@ -317,6 +329,9 @@
       return;
     }
     var info = choice.rooms[kind];
+    if (!info) {
+      return;
+    }
     info.rooms.forEach(function (item) {
       var option = document.createElement("option");
       option.value = String(item.id);
@@ -332,19 +347,28 @@
       room.value = "new";
     }
   }
+  // Issue #569: アリーナの部屋の選択欄
+  var arenaFields = document.getElementById("arena-fields");
+  var arenaRoom = document.getElementById("arena_room");
+  var arenaHint = document.getElementById("arena-room-hint");
   function updateHint() {
     hint.textContent = room.value === "new"
       ? "次に記録する専用部屋の試合から、新しい部屋として記録します。"
       : "選んだ部屋の続きとして記録します。";
+    arenaHint.textContent = arenaRoom.value === "new"
+      ? "参加者8人を入力する画面へ移ります(1部屋=14ラウンド)。"
+      : "選んだ部屋の続きとして記録します。";
   }
   function render() {
     fields.hidden = roomType.value !== "private";
-    var isTournament = mode.value !== "normal";
+    var isTournament = mode.value === "practice" || mode.value === "main";
+    arenaFields.hidden = mode.value !== "arena";
     tournamentFields.hidden = !isTournament || choices.length === 0;
     none.hidden = !isTournament || choices.length > 0;
   }
   roomType.addEventListener("change", render);
-  mode.addEventListener("change", function () { fillRooms(); updateHint(); render(); });
+  mode.addEventListener("change", function () { if (mode.value !== "arena") { fillRooms(); } updateHint(); render(); });
+  arenaRoom.addEventListener("change", updateHint);
   tournament.addEventListener("change", function () { fillRooms(); updateHint(); });
   room.addEventListener("change", updateHint);
   fillRooms();

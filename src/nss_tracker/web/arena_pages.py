@@ -15,6 +15,11 @@ NSS-Order-Estimatorの「アリーナ集計」タブを移したもの。OBSに�
   ページを閉じる・読み込み直すと14ラウンド分の入力が消えるため。元はデスクトップアプリで
   この心配が無かった)
 - 自動更新はしない(入力途中の表が差し替わらないように)
+
+Issue #569: アリーナの部屋(/adminでアリーナを選んで作った専用部屋)の途中のセッションは
+`/arena?room=N`で入力する。名前は部屋のメンバーの並び順で書き換えられず、勝利チーム・開催日時・
+メモは入力のたびにDBへ保存する(localStorageの下書きは使わない)。保存すると普通のセッションと
+同じく`arena_sessions`に入る。`/arena`だけで入力する従来の使い方は変えていない。
 """
 
 import logging
@@ -24,14 +29,17 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from nss_tracker import players as player_rules
+from nss_tracker import private_room
 from nss_tracker.arena import core
 from nss_tracker.arena.core import ArenaInputError
 from nss_tracker.database import arena as arena_db
+from nss_tracker.database import arena_rooms as arena_room_db
 from nss_tracker.database import players as player_db
+from nss_tracker.database import room_members as room_member_db
 from nss_tracker.timeutil import JST, now_jst
 from nss_tracker.web import arena_data_pages, arena_order_pages, arena_season_pages
 
@@ -45,6 +53,7 @@ _STATUS_MESSAGES = {
     "saved": "結果を保存しました。",
     "deleted": "セッションを削除しました。",
     "memo_saved": "メモを保存しました。",
+    "discarded": "途中のセッションを「記録しない」にしました。",
 }
 _HELD_AT_FORMAT = "%Y-%m-%dT%H:%M"
 
@@ -73,6 +82,18 @@ def _sheet_rows(names: list[str], winners: list[int]) -> list[dict]:
         }
         for slot in _SLOTS
     ]
+
+
+def _room_label(room: arena_room_db.ArenaRoom) -> str:
+    started = f"{room.created_at:%Y/%m/%d %H:%M} 開始"
+    return f"{room.title}({started})" if room.title else started
+
+
+def _parse_held_at(text: str) -> datetime:
+    try:
+        return datetime.strptime(text, _HELD_AT_FORMAT).replace(tzinfo=JST)
+    except ValueError:
+        raise ArenaInputError("開催日時を入力してください") from None
 
 
 def _parse_winners(values: list[str]) -> list[int]:
@@ -123,10 +144,16 @@ def register_routes(
         error: Optional[str] = None,
         form: Optional[dict] = None,
         saved_session_id: Optional[int] = None,
+        room: Optional[arena_room_db.ArenaRoom] = None,
         status_code: int = 200,
     ):
         conn = connect(db_path)
         try:
+            unfinished = arena_room_db.fetch_unfinished_rooms(conn)
+            room_names = (
+                [member.player_name for member in room_member_db.fetch_room_members(conn, room.room_id)] if room else []
+            )
+            room_names = (room_names + [""] * core.SLOT_COUNT)[: core.SLOT_COUNT]
             try:
                 active = arena_db.ensure_first_season(conn)
             except ArenaInputError as exc:
@@ -138,12 +165,21 @@ def register_routes(
                 history_season = active.id if active else (seasons[0].id if seasons else None)
             history = arena_db.fetch_sessions(conn, history_season) if history_season is not None else []
             saved = arena_db.fetch_session(conn, saved_session_id) if saved_session_id else None
+            saved_from_room = saved is not None and arena_room_db.fetch_room_id_of_session(conn, saved.id) is not None
             players = player_db.fetch_players(conn)
         finally:
             conn.close()
         # 表に出す内容: 入力の誤りで差し戻すときは入力値、保存直後は保存した内容、それ以外は空
         # (空のときはブラウザがlocalStorageの入力途中の内容を戻す)
-        from_server = form is not None or saved is not None
+        from_server = form is not None or saved is not None or room is not None
+        if form is None and room is not None:
+            form = {
+                "names": room_names,
+                "winners": list(room.winners),
+                "held_at": room.held_at.strftime(_HELD_AT_FORMAT),
+                "season_id": active.id if active else None,
+                "memo": room.memo,
+            }
         if form is None and saved is not None:
             form = {
                 "names": [player.name for player in saved.players],
@@ -171,6 +207,17 @@ def register_routes(
             "winners": form["winners"],
             "form": form,
             "from_server": from_server,
+            "room": {"id": room.room_id, "label": _room_label(room)} if room else None,
+            "saved_from_room": saved_from_room,
+            "unfinished_rooms": [
+                {
+                    "id": item.room_id,
+                    "label": _room_label(item),
+                    "progress": f"勝利チーム {item.filled_rounds}/{core.TOTAL_ROUNDS}・{item.match_count}試合",
+                    "is_current": private_room.get_arena_selection() == private_room.ArenaSelection(item.room_id),
+                }
+                for item in unfinished
+            ],
             "just_saved": saved is not None and error is None,
             "seasons": [
                 {
@@ -198,11 +245,30 @@ def register_routes(
         }
         return templates.TemplateResponse(request, "arena.html", context, status_code=status_code)
 
+    def room_or_404(room_id: int) -> arena_room_db.ArenaRoom:
+        conn = connect(db_path)
+        try:
+            arena_room = arena_room_db.fetch_room(conn, room_id)
+        finally:
+            conn.close()
+        if arena_room is None:
+            raise HTTPException(status_code=404, detail="アリーナの部屋が見つかりません")
+        return arena_room
+
     @app.get("/arena")
     def arena_page(
-        request: Request, season: Optional[int] = None, status: Optional[str] = None, saved: Optional[int] = None
+        request: Request,
+        season: Optional[int] = None,
+        status: Optional[str] = None,
+        saved: Optional[int] = None,
+        room: Optional[int] = None,
     ):
-        """アリーナの集計表と履歴。"""
+        """アリーナの集計表と履歴。roomを渡すと、アリーナの部屋の途中のセッションを入力する(Issue #569)。"""
+        if room is not None:
+            arena_room = room_or_404(room)
+            if arena_room.session_id is not None:
+                return RedirectResponse(f"/arena/sessions/{arena_room.session_id}", status_code=303)
+            return render(request, history_season=season, status=status, room=arena_room)
         return render(request, history_season=season, status=status, saved_session_id=saved)
 
     @app.post("/arena")
@@ -214,6 +280,8 @@ def register_routes(
         held_at_text = str(data.get("held_at", "")).strip()
         season_text = str(data.get("season_id", "")).strip()
         memo = str(data.get("memo", ""))
+        room_text = str(data.get("room_id", "")).strip()
+        room = room_or_404(int(room_text)) if room_text.isdigit() else None
         form = {
             "names": names,
             "winners": winners,
@@ -224,24 +292,63 @@ def register_routes(
         conn = connect(db_path)
         try:
             try:
-                try:
-                    held_at = datetime.strptime(held_at_text, _HELD_AT_FORMAT).replace(tzinfo=JST)
-                except ValueError:
-                    raise ArenaInputError("開催日時を入力してください") from None
+                held_at = _parse_held_at(held_at_text)
                 if form["season_id"] is None:
                     raise ArenaInputError("記録先のシーズンを選んでください")
                 if any(winner == 0 for winner in winners):
                     raise ArenaInputError(f"{core.TOTAL_ROUNDS}ラウンドすべての勝利チームを入力してください")
-                player_ids = _resolve_players(conn, names)
-                session_id = arena_db.save_session(conn, form["season_id"], held_at, player_ids, winners, memo)
+                if room is not None:
+                    # Issue #569: 参加者は送られてきた名前ではなく、部屋のメンバーから決める
+                    session_id = arena_room_db.save_as_session(
+                        conn, room.room_id, form["season_id"], held_at, winners, memo
+                    )
+                else:
+                    player_ids = _resolve_players(conn, names)
+                    session_id = arena_db.save_session(conn, form["season_id"], held_at, player_ids, winners, memo)
             except ArenaInputError as exc:
                 _logger.warning("アリーナのセッションを保存できませんでした: %s", exc)
-                return render(request, error=str(exc), form=form, status_code=400)
+                return render(request, error=str(exc), form=form, room=room, status_code=400)
         finally:
             conn.close()
         return RedirectResponse(
             f"/arena?season={form['season_id']}&status=saved&saved={session_id}", status_code=303
         )
+
+    @app.post("/arena/rooms/{room_id}/draft")
+    async def arena_room_draft(request: Request, room_id: int):
+        """アリーナの部屋の途中の内容を保存する(Issue #569、入力のたびにarena.jsが送る)。"""
+        data = await request.form()
+        room_or_404(room_id)
+        conn = connect(db_path)
+        try:
+            held_at_text = str(data.get("held_at", "")).strip()
+            arena_room_db.save_draft(
+                conn,
+                room_id,
+                _parse_winners([str(data.get(f"winner_{round_no}", "")) for round_no in _ROUNDS]),
+                _parse_held_at(held_at_text) if held_at_text else None,
+                str(data.get("memo", "")),
+            )
+        except ArenaInputError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        finally:
+            conn.close()
+        return {"status": "ok"}
+
+    @app.post("/arena/rooms/{room_id}/discard")
+    def arena_room_discard(room_id: int):
+        """途中のセッションを「記録しない」にする(Issue #569)。いま記録中の部屋は受け付けない。"""
+        room_or_404(room_id)
+        if private_room.get_arena_selection() == private_room.ArenaSelection(room_id):
+            raise HTTPException(status_code=409, detail="いま記録中の部屋は「記録しない」にできません")
+        conn = connect(db_path)
+        try:
+            arena_room_db.discard(conn, room_id)
+        except ArenaInputError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        finally:
+            conn.close()
+        return RedirectResponse("/arena?status=discarded", status_code=303)
 
     def session_or_404(conn: sqlite3.Connection, session_id: int) -> arena_db.ArenaSession:
         session = arena_db.fetch_session(conn, session_id)
@@ -256,6 +363,7 @@ def register_routes(
         try:
             session = session_or_404(conn, session_id)
             season = arena_db.fetch_season(conn, session.season_id)
+            room_id = arena_room_db.fetch_room_id_of_session(conn, session_id)
         finally:
             conn.close()
         context = {
@@ -269,6 +377,7 @@ def register_routes(
                 "season_id": session.season_id,
                 "season_name": season.name if season else "?",
             },
+            "room_id": room_id,
             "rows": _sheet_rows([player.name for player in session.players], list(session.winners)),
             "status_message": _STATUS_MESSAGES.get(status or ""),
         }

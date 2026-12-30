@@ -995,3 +995,49 @@ h2 {
     stroke: #d03b3b;
     stroke-width: 2;
 }
+
+/* Issue #569: アリーナの部屋(途中のセッション) */
+.arena-room-head,
+.arena-unfinished-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    font-size: 13px;
+}
+
+.arena-room-head {
+    margin: 0 0 12px;
+}
+
+.arena-unfinished {
+    margin: 0 0 16px;
+    padding: 10px 14px;
+    border: 1px solid #e3e6ea;
+    border-radius: 6px;
+}
+
+.arena-unfinished h2 {
+    margin: 0 0 6px;
+    font-size: 14px;
+}
+
+.arena-unfinished-row {
+    padding: 3px 0;
+}
+
+.arena-unfinished-row form {
+    margin: 0;
+}
+
+.arena-room-badge {
+    padding: 1px 8px;
+    border-radius: 10px;
+    background: #e8f1fd;
+    color: #1a5fb4;
+    font-size: 12px;
+}
+
+.arena-order-to-room {
+    text-decoration: none;
+}

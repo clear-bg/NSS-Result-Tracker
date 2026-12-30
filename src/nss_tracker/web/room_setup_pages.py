@@ -27,6 +27,10 @@ Issue #529: 大会の新しい部屋では、対戦の組み合わせ(自チー�
 Issue #536: 大会の新しい部屋では、最初の出場メンバー(チームごとに4人まで、テンプレート
 `_room_lineup_form.html`)も選ぶ。自分のチームのメンバーが4人以下なら自チームに入れておく。
 選ばなければ、部屋の最初の試合で4人とも決まったチームの出場者を使う。
+
+Issue #569: アリーナの新しい部屋では、参加者8人をアリーナの並び順(1番目が部屋主)で入力する。
+行数は8行で固定し、8人そろっていなければ作れない。並び順の推定(/arena/order)の予測は
+`/private-rooms/new?p=..`(8つ)で受け取り、プレイヤー名の欄に入れておく。
 """
 
 import logging
@@ -34,12 +38,14 @@ import sqlite3
 from pathlib import Path
 from typing import Callable, Optional
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from nss_tracker import match_activity, private_room, startup_gate
 from nss_tracker import players as player_rules
+from nss_tracker.arena import core as arena_core
+from nss_tracker.arena.core import ArenaInputError
 from nss_tracker.config import ConfigError, get_room_type
 from nss_tracker.database import db
 from nss_tracker.database import participants as participant_db
@@ -106,9 +112,11 @@ def parse_members(form) -> list[room_member_db.MemberInput]:
     )
 
 
-def members_form_context(conn: sqlite3.Connection, rows: list[dict]) -> dict:
-    """メンバーの入力欄(_room_members_form.html)に渡す値。"""
-    return {"member_rows": rows, "name_lookup": room_member_db.name_lookup(conn)}
+def members_form_context(conn: sqlite3.Connection, rows: list[dict], *, arena: bool = False) -> dict:
+    """メンバーの入力欄(_room_members_form.html)に渡す値。アリーナの部屋は8行で固定する(Issue #569)。"""
+    if arena:
+        rows = rows + empty_rows(arena_core.SLOT_COUNT - len(rows))
+    return {"member_rows": rows, "name_lookup": room_member_db.name_lookup(conn), "arena_members": arena}
 
 
 class SideEntryError(ValueError):
@@ -187,9 +195,11 @@ def chosen_from_form(form) -> dict[str, list[int]]:
 
 
 def _selection_label(conn: sqlite3.Connection) -> Optional[str]:
-    selection = private_room.get_tournament_selection()
+    selection = private_room.get_room_selection()
     if selection is None:
         return None
+    if isinstance(selection, private_room.ArenaSelection):
+        return "アリーナ(新しい部屋)"
     tournament = tournament_db.fetch_tournament(conn, selection.tournament_id)
     kind = tournament_core.ROOM_KINDS.get(selection.kind, selection.kind)
     return f"{tournament.name if tournament else '大会'}の{kind}(新しい部屋)"
@@ -199,9 +209,10 @@ def _unavailable_reason() -> Optional[str]:
     """この画面で部屋を作れない理由(作れるならNone)。"""
     if get_room_type() != "private":
         return "専用部屋を選んでいるときだけ部屋を作れます。/adminで専用部屋を選んでください。"
-    selection = private_room.get_tournament_selection()
+    selection = private_room.get_room_selection()
     if selection is not None and selection.room_id is not None:
-        return "大会の部屋の「続き」を選んでいます。新しい部屋にするときは/adminで「新しい部屋」を選んでください。"
+        kind = "アリーナ" if isinstance(selection, private_room.ArenaSelection) else "大会"
+        return f"{kind}の部屋の「続き」を選んでいます。新しい部屋にするときは/adminで「新しい部屋」を選んでください。"
     return None
 
 
@@ -225,6 +236,7 @@ def register_routes(
         conn = connect(db_path)
         try:
             selection = private_room.get_tournament_selection()
+            arena = private_room.get_arena_selection() is not None
             new_tournament_room = selection is not None and selection.room_id is None
             context = {
                 # Issue #536: 大会の新しい部屋は最初の出場メンバーも選ぶ
@@ -233,7 +245,7 @@ def register_routes(
                     if new_tournament_room
                     else []
                 ),
-                **members_form_context(conn, rows),
+                **members_form_context(conn, rows, arena=arena),
                 # Issue #529: 大会の新しい部屋は対戦の組み合わせも選ぶ
                 "side_entries": (
                     side_entry_rows(conn, selection.tournament_id, chosen_sides)
@@ -254,9 +266,12 @@ def register_routes(
         return templates.TemplateResponse(request, "private_room_new.html", context)
 
     @app.get("/private-rooms/new")
-    def private_room_new(request: Request):
-        """部屋の設定画面(Issue #528)。"""
-        return _render(request, rows=empty_rows(), title="", host_name="", error=None)
+    def private_room_new(request: Request, p: list[str] = Query(default=[])):
+        """部屋の設定画面(Issue #528)。`p`はアリーナの並び順の推定から渡されたプレイヤー名(Issue #569)。"""
+        rows = empty_rows()
+        for row, name in zip(rows, p):
+            row["player_name"] = name.strip()
+        return _render(request, rows=rows, title="", host_name="", error=None)
 
     @app.post("/private-rooms/new")
     async def private_room_create(request: Request):
@@ -306,12 +321,13 @@ def register_routes(
                 host_name=host_name or None,
                 members=members,
                 tournament=selection,
+                arena=private_room.get_arena_selection() is not None,
             )
             if sides is not None and (sides["mine"] or sides["opponent"]):
                 participant_db.replace_room_side_entries(conn, room_id, sides["mine"], sides["opponent"])
             if lineup is not None and sides is not None:
                 room_lineup_pages.save_setup_lineup(conn, room_id, selection.tournament_id, lineup, sides)
-        except PlayerInputError as exc:
+        except (PlayerInputError, ArenaInputError) as exc:
             return _error(str(exc))
         finally:
             conn.close()
