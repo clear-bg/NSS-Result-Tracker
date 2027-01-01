@@ -996,6 +996,11 @@ src/
 - `fixtures/screenshots/`は`.gitignore`対象でリモートに含まれないため、**fixtureディレクトリが存在しない環境ではこれらのテストを自動でskipする**(`pytest.mark.skipif`等でディレクトリの有無をチェック)
 - 状態遷移(`state/`)やDB読み書き(`database/`)など実画像に依存しないロジックは合成データ/モックでテストし、CI・クローン直後でも常に実行できるようにする
 - OCR(EasyOCR)は重い処理のため`@pytest.mark.slow`などで分離し、デフォルトの`pytest`実行では回さず明示的に指定したときのみ実行する
+- Issue #586: **テストは機能別ではなく重さ別に分ける。** `uv run pytest`に約6分かかるようになったため実測したところ、約8割を約20件が使っていた(残り約1,600件は合計1分ほど)。件数を減らしても速くならないため、テストは削除していない
+  - `fixtures/videos`の動画を長く流すテスト(1件2秒以上が目安)には`@pytest.mark.video`を付け、デフォルトの実行から外す。**`detection/`・`state/`・`capture/`・`config/detection.toml`を変えたときは`uv run pytest -m video`も回す**(約2分40秒)。動画が無いCIでは元々skipされている
+  - 機能別に分けないのは、`db.py`・`match_state.py`・`web/server.py`を多くの機能が共有しており、機能をまたぐ回帰を拾えなくなるため(ユーザーとの相談で決定)。開発中に一部だけ回したいときはファイルを指定する(`uv run pytest tests/test_arena*.py`等)
+  - すべて回すときは`uv run pytest -m ""`
+  - **テストの中で実際に待たない・OCR用のプロセスを起動しない。** ポーリングの待ち(`Event.wait`)は差し替える。`main()`の配線を確かめるテストは`_make_match_state_machine`を差し替える(本物はOCRのモデル読み込みと後始末に十数秒かかる)
 - Issue #373: `fixtures/screenshots`・`fixtures/videos`の大半はOBSローカル録画(Program出力、オーバーレイウィジェット合成済み)から切り出している(`docs/screen_states.md`参照)。これはPythonが実際に読むOBS Virtual Camera経由の生フレーム(オーバーレイ非合成、明度等の再現度もローカル録画とは異なりうる)とは別物のため、閾値が際どい判定を較正・検証する際は、可能であれば`clips/rank_entry_clips/`(Issue #307、`web/rank-entry`用にmain.pyの検知ループが直接バッファする実フレームの保存先。ランクを賭けた試合の結果バナー確定〜暗転区間のみ、960x540に縮小済み)等、実際の検知パイプラインを通ったフレームも参照すること
 
 ### ログ方針
@@ -1046,7 +1051,7 @@ src/
 - 1ブランチ内のコミットは、作業の構造がはっきりしている場合は目安2〜4個程度に分割する(色閾値チューニング等、試行錯誤主体のタスクでは無理に分割しない)。`git commit`前に差分が複数の役割(実装本体/テスト/ドキュメント)や複数Issueにまたがっていないか必ず確認する。複数Issueをまとめて1ブランチ/PRで対応する場合も、コミット自体はIssueごとに分ける(1コミットに複数のIssue番号を混在させない、詳細は`docs/git_workflow.md`参照)
 - マージ方法は通常のマージ(merge commit)を採用する(squash mergeは使わない)
 - PRは見出し3以下を使用し、動作確認内容とドキュメント更新の有無を必ずチェックボックスで含める
-- **PR作成前に`uv run pytest`(デフォルトの非slowテスト)を実行し、パスすることを必須とする**
+- **PR作成前に`uv run pytest`(デフォルトの非slow・非videoテスト)を実行し、パスすることを必須とする**。検知まわり(`detection/`・`state/`・`capture/`・`config/detection.toml`)を変えたPRでは`uv run pytest -m video`も回す(Issue #586)
 - 新たな実装をしたり、決め事をした場合は、必要に応じて都度マークダウンファイルに追記する
 - `main`・親ブランチへのforce-pushや履歴書き換え(`rebase -i`など)は行わない。必要な場合は必ずユーザーに確認する
 - 上記「未確定・要相談」に該当する仕様に関わる実装は、着手前に必ずユーザーに確認を取ってから進める
