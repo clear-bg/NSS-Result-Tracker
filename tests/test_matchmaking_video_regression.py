@@ -52,6 +52,7 @@ VS_SCREEN_VIDEOS = [
 
 @requires_video_fixtures
 @pytest.mark.parametrize("video_name", VS_SCREEN_VIDEOS)
+@pytest.mark.video
 def test_confirmed_vs_screen_true_for_vs_screen_videos(videos_dir, video_name):
     video_path = videos_dir / video_name
     if not video_path.is_file():
@@ -72,6 +73,7 @@ NO_VS_SCREEN_VIDEOS = [
 
 @requires_video_fixtures
 @pytest.mark.parametrize("video_name", NO_VS_SCREEN_VIDEOS)
+@pytest.mark.video
 def test_confirmed_vs_screen_stays_false_without_vs_screen(videos_dir, video_name):
     video_path = videos_dir / video_name
     if not video_path.is_file():

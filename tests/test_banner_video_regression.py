@@ -57,6 +57,7 @@ def _confirmed_banner_result(path: Path) -> str | None:
 
 
 @requires_video_fixtures
+@pytest.mark.video
 def test_confirmed_banner_matches_filename_across_real_clips(videos_dir):
     videos = _discover_result_videos(videos_dir)
     assert videos, "命名規則に沿った動画がfixtures/videos/に見つからない"

@@ -37,6 +37,7 @@ def _read_frames(path):
 
 
 @requires_video_fixtures
+@pytest.mark.video
 def test_stability_monitor_distinguishes_stable_from_changing(videos_dir):
     video_path = videos_dir / VIDEO_NAME
     monitor = StabilityMonitor(roi=RANK_ROI)
@@ -130,6 +131,7 @@ def _read_frames(path):
 
 
 @requires_video_fixtures
+@pytest.mark.video
 def test_is_full_blackout_detects_post_result_blackout(videos_dir):
     video_path = videos_dir / BLACKOUT_VIDEO
     if not video_path.is_file():

@@ -114,6 +114,7 @@ KNOWN_SKY_CANOPY_CANDIDATE_FRAMES = [
 
 @requires_video_fixtures
 @pytest.mark.parametrize("video_name, frame_index", KNOWN_SKY_CANOPY_CANDIDATE_FRAMES)
+@pytest.mark.video
 def test_is_goal_event_true_for_sky_canopy_background(videos_dir, video_name, frame_index):
     """色ベースのis_goal_eventは青空・スタジアム天蓋の背景もゴールバナーと
     誤って区別できずTrueを返す(仕様通りの候補判定)。本物のゴールとして

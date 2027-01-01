@@ -70,6 +70,7 @@ AFTER_RANGE = range(2370, 2460)
 
 
 @requires_video_fixtures
+@pytest.mark.video
 def test_is_league_change_screen_detects_promotion_overlay(videos_dir):
     video_path = videos_dir / LEAGUE_UP_VIDEO
     if not video_path.is_file():
@@ -116,6 +117,7 @@ LEAGUE_DOWN_WITHOUT_OVERLAY_VIDEOS = [
 
 @requires_video_fixtures
 @pytest.mark.parametrize("video_name", LEAGUE_DOWN_WITHOUT_OVERLAY_VIDEOS)
+@pytest.mark.video
 def test_is_league_change_screen_false_throughout_when_no_dedicated_overlay(videos_dir, video_name):
     video_path = videos_dir / video_name
     if not video_path.is_file():
@@ -157,11 +159,11 @@ def test_is_demotion_label_candidate_true_for_demotion_screenshot(fixtures_dir, 
 
 @requires_fixtures
 @pytest.mark.parametrize("filename", sorted(DEMOTION_LABEL_SCREENSHOTS))
+@pytest.mark.slow
 def test_confirm_demotion_label_text_true_for_demotion_screenshot(fixtures_dir, filename):
-    """PaddleOCRで実際に「降格」の文字が読み取れることを確認する(重い処理、slow指定はしない。
+    """PaddleOCRで実際に「降格」の文字が読み取れることを確認する。
 
-    goal.py/match_end.pyの確認関数と同じPaddleOCRエンジンを共有しているため、
-    tests/test_goal.py等が既にPaddleOCRの初期化コストを許容している前提と揃える)。
+    PaddleOCRの読み込みに数秒かかるため、他のOCRのテストと同じくslowにする(Issue #586)。
     """
     path = fixtures_dir / filename
     frame = cv2.imread(str(path))
@@ -197,6 +199,7 @@ LABEL_VISIBLE_RANGE = range(420, 495)
 
 
 @requires_video_fixtures
+@pytest.mark.video
 def test_is_demotion_label_candidate_detects_label_in_video(videos_dir):
     video_path = videos_dir / DEMOTION_LABEL_VIDEO
     if not video_path.is_file():

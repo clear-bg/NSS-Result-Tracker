@@ -28,9 +28,10 @@ build-backend = "hatchling.build"
 packages = ["src/nss_tracker"]
 
 [tool.pytest.ini_options]
-addopts = "-m 'not slow'"
+addopts = "-m 'not slow and not video'"
 markers = [
     "slow: 重い処理(OCR等)のテスト。デフォルトのpytest実行では回さない",
+    "video: fixtures/videosの動画を長く流すテスト。デフォルトのpytest実行では回さない(検知まわりを変えたときに -m video で回す)",
 ]
 
 [dependency-groups]
