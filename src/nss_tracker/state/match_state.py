@@ -724,6 +724,7 @@ from nss_tracker.detection.team_color import read_team_colors
 from nss_tracker.detection.vs_name import read_vs_screen_names
 from nss_tracker.detection.vs_rank import SlotRank, read_vs_screen_ranks
 from nss_tracker.detection_config import get_detection_value
+from nss_tracker.state.vs_rank_shadow import VsRankTemplateShadow
 from nss_tracker.state.center_score_tracker import CenterScoreTracker, OcrRequest, Score, is_plausible_transition
 from nss_tracker.timeutil import now_jst
 
@@ -1213,6 +1214,7 @@ class MatchStateMachine:
         rank_recheck_interval_seconds: float = DEFAULT_RANK_RECHECK_INTERVAL_SECONDS,
         vs_screen_confirm_seconds: float = DEFAULT_VS_SCREEN_CONFIRM_SECONDS,
         vs_screen_lockout_seconds: float = VS_SCREEN_LOCKOUT_SECONDS,
+        vs_rank_shadow: Optional[VsRankTemplateShadow] = None,
         match_end_confirm_seconds: float = DEFAULT_MATCH_END_CONFIRM_SECONDS,
         demotion_label_confirm_seconds: float = DEFAULT_DEMOTION_LABEL_CONFIRM_SECONDS,
         obs_switch_delay_after_blackout_seconds: float = DEFAULT_OBS_SWITCH_DELAY_AFTER_BLACKOUT_SECONDS,
@@ -1229,6 +1231,9 @@ class MatchStateMachine:
         self._league_change_grace_seconds = league_change_grace_seconds
         self._rank_recheck_interval_seconds = rank_recheck_interval_seconds
         self._vs_screen_lockout_seconds = vs_screen_lockout_seconds
+        # Issue #588: VS画面ランクのテンプレート照合をPaddleOCRと並べて確かめる(記録には
+        # 使わない)。Noneなら何もしない。本番はmain.pyが渡す
+        self._vs_rank_shadow = vs_rank_shadow
         self._obs_switch_delay_after_blackout_seconds = obs_switch_delay_after_blackout_seconds
         self._obs_switch_timeout_seconds = obs_switch_timeout_seconds
         self._center_score_window_seconds = center_score_window_seconds
@@ -1521,6 +1526,10 @@ class MatchStateMachine:
         # Issue #397: VS画面OCRの結果も、状態がWATCHINGから進んでいても
         # 取りこぼさないよう状態に関わらず毎フレーム取り込む
         self._poll_vs_ocr()
+        # Issue #588: VS画面確定の数秒後のフレームをテンプレート照合で読み直す(ログのみ)。
+        # 確定直後は_check_for_vs_screen()がロック中で何もしないため、ここで呼ぶ
+        if self._vs_rank_shadow is not None:
+            self._vs_rank_shadow.observe(frame, now)
         # Issue #493: 中央スコアのOCR(テンプレートに無い数字の補助)も同じ考え方
         self._poll_center_score_ocr()
         return result
@@ -1740,6 +1749,8 @@ class MatchStateMachine:
             # _rank_ocr_executor(本番はProcessPoolExecutor)へ投げる
             self._vs_ocr_match_no = self._session_match_no
             self._pending_vs_detected_at = now_jst()
+            if self._vs_rank_shadow is not None:
+                self._vs_rank_shadow.start(frame, now, self._session_match_no)
             # Issue #525: 専用部屋ではVS画面のフレームを残す(残すかどうかは保存時に決める)
             self._pending_vs_frame = frame if get_room_type() == "private" else None
             # Issue #529: 名前タグは専用部屋(大会の部屋を含む)のときだけ読む
@@ -1790,6 +1801,8 @@ class MatchStateMachine:
             result.mine_ranks,
             result.opponent_ranks,
         )
+        if self._vs_rank_shadow is not None:
+            self._vs_rank_shadow.compare(result.mine_ranks, result.opponent_ranks, match_no)
         logger.info(
             "%d試合目 チームカラー: mine=%s opponent=%s",
             match_no,
