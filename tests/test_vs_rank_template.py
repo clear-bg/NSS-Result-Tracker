@@ -15,7 +15,10 @@ from nss_tracker.detection import vs_rank_template as template
 from nss_tracker.detection.vs_rank import SlotRank
 
 SCREENSHOTS_DIR = Path(__file__).parent.parent / "fixtures" / "screenshots"
-requires_screenshots = pytest.mark.skipif(not SCREENSHOTS_DIR.exists(), reason="fixtures/screenshotsが無い環境")
+# CIにはfixtures/screenshotsのフォルダだけがあり画像は無いため、画像の有無で判断する
+requires_screenshots = pytest.mark.skipif(
+    not any(SCREENSHOTS_DIR.glob("*.png")), reason="fixtures/screenshotsの画像が無い環境"
+)
 
 _INF = "∞"
 # 拡大なし(数字の高さがちょうどDIGIT_HEIGHT)で読むスロット。合成フレームの中央付近
@@ -167,6 +170,8 @@ def _read_image(path: Path) -> np.ndarray:
 @requires_screenshots
 @pytest.mark.parametrize("filename", sorted(_EXPECTED))
 def test_reads_vs_screen_screenshots(filename):
+    if not (SCREENSHOTS_DIR / filename).exists():
+        pytest.skip(f"{filename}が無い環境")
     mine, opponent = template.read_vs_screen_ranks_by_template(_read_image(SCREENSHOTS_DIR / filename))
     assert [reading.slot_rank for reading in mine + opponent] == _EXPECTED[filename]
 
