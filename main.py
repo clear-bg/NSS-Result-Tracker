@@ -91,6 +91,7 @@ from nss_tracker.rank_entry_clips import (
     _draw_gauge_ticks,
 )
 from nss_tracker.room_scenes import RoomSceneSync
+from nss_tracker.state.vs_rank_shadow import DEFAULT_MISMATCH_DIR, VsRankTemplateShadow
 from nss_tracker.state.match_state import (
     VS_SCREEN_LOCKOUT_SECONDS,
     MatchResult,
@@ -256,6 +257,8 @@ def _make_match_state_machine(fps: float) -> MatchStateMachine:
         goal_confirm_seconds=1.0,
         vs_screen_confirm_seconds=1.0,
         vs_screen_lockout_seconds=VS_SCREEN_LOCKOUT_SECONDS,
+        # Issue #588: VS画面ランクのテンプレート照合をPaddleOCRと並べて確かめる(記録には使わない)
+        vs_rank_shadow=VsRankTemplateShadow(mismatch_dir=DEFAULT_MISMATCH_DIR),
         # Issue #190: このデバウンスは安全マージンとして機能しておらず(真偽の判定は
         # OCR文字一致confirm_match_end_textが担う)、「試合終了」バナーは実測最短
         # 7フレーム(60fps)程度しか綺麗に表示されないことがあるため、色候補判定を
