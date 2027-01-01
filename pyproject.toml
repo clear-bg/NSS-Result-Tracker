@@ -28,12 +28,15 @@ build-backend = "hatchling.build"
 packages = ["src/nss_tracker"]
 
 [tool.pytest.ini_options]
-addopts = "-m 'not slow'"
+# -n auto: CPUの数だけプロセスを分けて並列に回す(Issue #586)。1プロセスで回すときは -n 0
+addopts = "-n auto -m 'not slow and not video'"
 markers = [
     "slow: 重い処理(OCR等)のテスト。デフォルトのpytest実行では回さない",
+    "video: fixtures/videosの動画を長く流すテスト。デフォルトのpytest実行では回さない(検知まわりを変えたときに -m video で回す)",
 ]
 
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
+    "pytest-xdist>=3.9.0",
 ]

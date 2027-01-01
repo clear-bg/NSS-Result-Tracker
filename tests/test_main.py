@@ -31,6 +31,25 @@ import main
 VIDEO_NAME = "29_lose_blue_hdr_off.mp4"
 
 
+class _FakeMachine:
+    """main()の配線だけを確かめるテスト用。本物はOCR用のプロセスを2つ起動し、
+    モデルの読み込みと後始末に1件あたり十数秒かかる(Issue #586)。
+    """
+
+    def __init__(self):
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture
+def fake_machine(monkeypatch):
+    machine = _FakeMachine()
+    monkeypatch.setattr(main, "_make_match_state_machine", lambda fps: machine)
+    return machine
+
+
 def test_generate_log_file_path_uses_jst_timestamp():
     """Issue #71: ログファイルをセッション(起動時刻)ごとに分けるため、
     ファイル名にJSTの起動時刻を埋め込むことを確認する。
@@ -54,7 +73,7 @@ def test_make_reader_without_video_uses_capture_env_config(monkeypatch):
     assert reader._input_args == ["-f", "dshow", "-video_size", "1280x720", "-i", "video=Custom Capture Device"]
 
 
-def test_main_starts_and_stops_web_server(monkeypatch, tmp_path):
+def test_main_starts_and_stops_web_server(monkeypatch, tmp_path, fake_machine):
     """Issue #81: main()がWebサーバーを起動し、終了時にstop()まで呼ぶことを確認する。
 
     検知ループ本体(run())やOCR初期化は重いため差し替え、main()の配線
@@ -113,9 +132,11 @@ def test_main_starts_and_stops_web_server(monkeypatch, tmp_path):
     assert opened_urls == ["http://127.0.0.1:8768/admin", "http://127.0.0.1:8768/rank-entry"]
     # Issue #379: ブラウザを開いた後、OBS/YouTube接続の手前で起動確認ゲートを待つ
     assert wait_calls == [True]
+    # Issue #485: 終了時にOCR用のExecutorを止める
+    assert fake_machine.closed
 
 
-def test_main_continues_when_browser_cannot_be_opened(monkeypatch, tmp_path):
+def test_main_continues_when_browser_cannot_be_opened(monkeypatch, tmp_path, fake_machine):
     """Issue #129: ブラウザが無い環境等で設定画面の自動起動に失敗しても、アプリ全体は止めない。"""
     monkeypatch.setattr(main, "LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr(main, "run", lambda reader, machine, conn, session_id, obs_controller, fps, clip_recorder, gauge_clip_recorder, blackout_watcher=None, virtual_camera_monitor=None: None)
@@ -1009,7 +1030,7 @@ def test_run_stops_on_shutdown_request_and_discards_recording_clip(monkeypatch, 
     assert not list((tmp_path / "rank_entry_clips").glob("*.mp4"))
 
 
-def test_main_exits_without_connecting_when_shutdown_requested_before_confirm(monkeypatch, tmp_path):
+def test_main_exits_without_connecting_when_shutdown_requested_before_confirm(monkeypatch, tmp_path, fake_machine):
     """Issue #485: 起動確認ゲートの待機中に/adminから終了が要求された場合、OBS・YouTube・
     検知ループには一切進まずに、Webサーバーの停止・配信セッションの終了まで行う。
     """
@@ -1052,6 +1073,7 @@ def test_main_exits_without_connecting_when_shutdown_requested_before_confirm(mo
 
     assert run_calls == []
     assert obs_calls == []
+    assert fake_machine.closed
     assert not captured["handle"].thread.is_alive()
     conn = sqlite3.connect(db_path)
     try:

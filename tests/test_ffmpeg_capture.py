@@ -66,6 +66,7 @@ def test_frame_counters_track_produced_and_consumed(videos_dir):
 
 
 @requires_video_fixtures
+@pytest.mark.video
 def test_read_returns_none_after_input_ends(videos_dir):
     reader = _make_reader(videos_dir)
     reader.start()
