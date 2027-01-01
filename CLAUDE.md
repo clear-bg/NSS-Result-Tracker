@@ -1000,6 +1000,8 @@ src/
   - `fixtures/videos`の動画を長く流すテスト(1件2秒以上が目安)には`@pytest.mark.video`を付け、デフォルトの実行から外す。**`detection/`・`state/`・`capture/`・`config/detection.toml`を変えたときは`uv run pytest -m video`も回す**(約2分40秒)。動画が無いCIでは元々skipされている
   - 機能別に分けないのは、`db.py`・`match_state.py`・`web/server.py`を多くの機能が共有しており、機能をまたぐ回帰を拾えなくなるため(ユーザーとの相談で決定)。開発中に一部だけ回したいときはファイルを指定する(`uv run pytest tests/test_arena*.py`等)
   - すべて回すときは`uv run pytest -m ""`
+  - **既定で並列に回す**(`pytest-xdist`、`pyproject.toml`の`addopts`に`-n auto`)。1,613件が約30秒(1プロセスでは約1分45秒)。`-m video`・`-m slow`も並列になる。1プロセスで回すとき(失敗の原因を追うとき等)は`-n 0`を付ける
+    - テストはプロセスごとに分かれて同時に走るため、**テストどうしで同じファイル・同じポートを使わない**(DB等は`tmp_path`に作り、Webサーバーを実際に起動するテストはテストごとに別のポートを使う)
   - **テストの中で実際に待たない・OCR用のプロセスを起動しない。** ポーリングの待ち(`Event.wait`)は差し替える。`main()`の配線を確かめるテストは`_make_match_state_machine`を差し替える(本物はOCRのモデル読み込みと後始末に十数秒かかる)
 - Issue #373: `fixtures/screenshots`・`fixtures/videos`の大半はOBSローカル録画(Program出力、オーバーレイウィジェット合成済み)から切り出している(`docs/screen_states.md`参照)。これはPythonが実際に読むOBS Virtual Camera経由の生フレーム(オーバーレイ非合成、明度等の再現度もローカル録画とは異なりうる)とは別物のため、閾値が際どい判定を較正・検証する際は、可能であれば`clips/rank_entry_clips/`(Issue #307、`web/rank-entry`用にmain.pyの検知ループが直接バッファする実フレームの保存先。ランクを賭けた試合の結果バナー確定〜暗転区間のみ、960x540に縮小済み)等、実際の検知パイプラインを通ったフレームも参照すること
 
