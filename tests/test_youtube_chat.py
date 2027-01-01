@@ -141,6 +141,8 @@ def test_poll_chat_messages_ignores_backlog_on_first_poll(monkeypatch):
     """
     monkeypatch.setattr(youtube_chat, "_dive_time_state", None)
     watcher = _make_watcher_with_fake_credentials(monkeypatch)
+    # ポーリングの待ち(下限10秒、Issue #419)を実際には待たない(Issue #586)
+    monkeypatch.setattr(watcher._stopped, "wait", lambda seconds: None)
     watcher._live_chat_id = "chat123"
     watcher._skip_next_result = True
     monkeypatch.setattr(
@@ -167,6 +169,8 @@ def test_poll_chat_messages_updates_dive_time_only_for_chat_owner(monkeypatch):
     # 分のみ指定のパース結果(繰り上げの有無)が実行時刻に依存しないよう固定する
     monkeypatch.setattr(youtube_chat, "now_jst", lambda: _NOW)
     watcher = _make_watcher_with_fake_credentials(monkeypatch)
+    # ポーリングの待ち(下限10秒、Issue #419)を実際には待たない(Issue #586)
+    monkeypatch.setattr(watcher._stopped, "wait", lambda seconds: None)
     watcher._live_chat_id = "chat123"
     watcher._skip_next_result = False
     monkeypatch.setattr(
@@ -215,6 +219,8 @@ def test_poll_chat_messages_switches_to_snipe_state(monkeypatch):
     monkeypatch.setattr(youtube_chat, "_dive_time_state", None)
     monkeypatch.setattr(youtube_chat, "now_jst", lambda: _NOW)
     watcher = _make_watcher_with_fake_credentials(monkeypatch)
+    # ポーリングの待ち(下限10秒、Issue #419)を実際には待たない(Issue #586)
+    monkeypatch.setattr(watcher._stopped, "wait", lambda seconds: None)
     watcher._live_chat_id = "chat123"
     watcher._skip_next_result = False
     monkeypatch.setattr(
@@ -243,6 +249,8 @@ def test_poll_chat_messages_returns_to_time_state_from_snipe(monkeypatch):
     monkeypatch.setattr(youtube_chat, "_dive_time_state", DiveTimeState(mode="snipe", snipe_target="たろうさん"))
     monkeypatch.setattr(youtube_chat, "now_jst", lambda: _NOW)
     watcher = _make_watcher_with_fake_credentials(monkeypatch)
+    # ポーリングの待ち(下限10秒、Issue #419)を実際には待たない(Issue #586)
+    monkeypatch.setattr(watcher._stopped, "wait", lambda seconds: None)
     watcher._live_chat_id = "chat123"
     watcher._skip_next_result = False
     monkeypatch.setattr(
