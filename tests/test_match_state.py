@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 import nss_tracker.state.match_state as match_state_module
-from conftest import requires_video_fixtures
+from conftest import VIDEOS_DIR, requires_video_fixtures
 from nss_tracker.detection.motion import BlackoutObservation, StabilityMonitor
 from nss_tracker.detection.rank_ocr import (
     GAUGE_ROI_COMPACT,
@@ -71,8 +71,16 @@ def _read_frames(path: Path):
         cap.release()
 
 
-def _run_state_machine(path: Path):
+def _run_state_machine(path: Path, *, rank_staked: bool):
     """動画を最後まで流し、状態が切り替わったフレーム番号とMatchResultを収集する。
+
+    Issue #590: fixtures/videosの結果の動画は「試合終了」の前後から切り出してあり、
+    VS画面が入っていない。VS画面を確認していない試合は記録されない(Issue #229)ため、
+    VS画面を確認済みの試合として始める。rank_staked=Trueなら、VS画面で自分の
+    ランクバッジを読めた試合(=ランクを賭けた試合、Issue #235)として扱う。数値は
+    読めなかったことにして(value=None)、試合前の帯番号が結果画面のバッジの読み取り
+    だけで決まるようにする(数値を入れるとVS画面側が優先され(Issue #283)、
+    帯番号の検証にならないため)。
 
     main.pyの_make_match_state_machineと同じ設定でMatchStateMachineを構築する
     (Issue #76: 「試合終了」バナーを検知できた動画は短いデバウンス(1.0秒)、
@@ -102,6 +110,9 @@ def _run_state_machine(path: Path):
         league_change_grace_seconds=5.0,
         rank_stability_monitor=StabilityMonitor(roi=RANK_ROI, stable_frames_required=round(fps * 0.5)),
     )
+    machine._vs_confirmed_this_match = True
+    if rank_staked:
+        machine._pending_vs_mine_ranks = [SlotRank("∞", None)]
 
     state_change_frames: dict[str, int] = {}
     results = []
@@ -134,45 +145,62 @@ def _assert_rank_matches_tier(rank: float | None, expected_tier: int | None, lab
     )
 
 
+def _metadata_video_names() -> list[str]:
+    """metadata.jsonに載っている動画の名前(動画ごとに1件のテストにするため、収集時に読む)。"""
+    return list(_load_metadata(VIDEOS_DIR))
+
+
+@requires_video_fixtures
+def test_metadata_videos_exist(videos_dir):
+    """Issue #590: metadata.jsonに、今は無い動画の名前が残っていないことを確かめる。
+
+    動画を入れ替えたときにmetadata.jsonが古いままになり、下の動画のテスト(slow)が
+    長く失敗したままになっていた。こちらは軽いのでデフォルトの実行で気づける。
+    """
+    missing = [name for name in _load_metadata(videos_dir) if not (videos_dir / name).is_file()]
+    assert not missing, f"{METADATA_FILENAME}にあるがfixtures/videos/に無い動画: {missing}"
+
+
 @pytest.mark.slow
 @requires_video_fixtures
-def test_match_state_machine_matches_expected_metadata(videos_dir, monkeypatch):
+@pytest.mark.parametrize("video_name", _metadata_video_names())
+def test_match_state_machine_matches_expected_metadata(videos_dir, monkeypatch, video_name):
     monkeypatch.setenv("GOAL_RECORD_MODE", "allowlist")
-    metadata = _load_metadata(videos_dir)
-    videos = [(videos_dir / name, expected) for name, expected in metadata.items() if (videos_dir / name).is_file()]
-    assert videos, f"{METADATA_FILENAME}に記載の動画がfixtures/videos/に見つからない"
+    expected = _load_metadata(videos_dir)[video_name]
+    path = videos_dir / video_name
+    assert path.is_file(), f"{video_name}がfixtures/videos/に見つからない"
 
-    for path, expected in videos:
-        results, state_change_frames = _run_state_machine(path)
+    # 試合前の帯番号がある動画=ランクを賭けた試合
+    results, state_change_frames = _run_state_machine(path, rank_staked=expected["expected_rank_before"] is not None)
 
-        assert len(results) == 1, f"{path.name}: 検知された試合数が{len(results)}件(期待は1件)"
-        match = results[0]
+    assert len(results) == 1, f"{path.name}: 検知された試合数が{len(results)}件(期待は1件)"
+    match = results[0]
 
-        assert match.result == expected["expected_result"], (
-            f"{path.name}: result 期待={expected['expected_result']} 実際={match.result}"
+    assert match.result == expected["expected_result"], (
+        f"{path.name}: result 期待={expected['expected_result']} 実際={match.result}"
+    )
+    _assert_rank_matches_tier(match.rank_before, expected["expected_rank_before"], f"{path.name}: rank_before")
+    _assert_rank_matches_tier(match.rank_after, expected["expected_rank_after"], f"{path.name}: rank_after")
+    assert match.league_changed == expected["expected_league_changed"], (
+        f"{path.name}: league_changed 期待={expected['expected_league_changed']} 実際={match.league_changed}"
+    )
+
+    # フレーム範囲は動画を見ながら手動で確認した値のみ検証する(metadata.jsonでnullの間は未検証)
+    banner_range = expected["banner_confirmed_frame_range"]
+    if banner_range is not None:
+        banner_frame = state_change_frames.get("watching->tracking_rank")
+        low, high = banner_range
+        assert banner_frame is not None and low <= banner_frame <= high, (
+            f"{path.name}: banner確定フレーム={banner_frame} 期待範囲={banner_range}"
         )
-        _assert_rank_matches_tier(match.rank_before, expected["expected_rank_before"], f"{path.name}: rank_before")
-        _assert_rank_matches_tier(match.rank_after, expected["expected_rank_after"], f"{path.name}: rank_after")
-        assert match.league_changed == expected["expected_league_changed"], (
-            f"{path.name}: league_changed 期待={expected['expected_league_changed']} 実際={match.league_changed}"
+
+    result_range = expected["match_result_frame_range"]
+    if result_range is not None:
+        result_frame = state_change_frames.get("tracking_rank->cooldown")
+        low, high = result_range
+        assert result_frame is not None and low <= result_frame <= high, (
+            f"{path.name}: 結果確定フレーム={result_frame} 期待範囲={result_range}"
         )
-
-        # フレーム範囲は動画を見ながら手動で確認した値のみ検証する(metadata.jsonでnullの間は未検証)
-        banner_range = expected["banner_confirmed_frame_range"]
-        if banner_range is not None:
-            banner_frame = state_change_frames.get("watching->tracking_rank")
-            low, high = banner_range
-            assert banner_frame is not None and low <= banner_frame <= high, (
-                f"{path.name}: banner確定フレーム={banner_frame} 期待範囲={banner_range}"
-            )
-
-        result_range = expected["match_result_frame_range"]
-        if result_range is not None:
-            result_frame = state_change_frames.get("tracking_rank->cooldown")
-            low, high = result_range
-            assert result_frame is not None and low <= result_frame <= high, (
-                f"{path.name}: 結果確定フレーム={result_frame} 期待範囲={result_range}"
-            )
 
 
 def _mark_vs_screen_confirmed(machine):
