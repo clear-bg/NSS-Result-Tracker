@@ -263,6 +263,11 @@ def test_run_wires_capture_state_and_database(videos_dir, monkeypatch, tmp_path)
     fps = main._detect_fps(video_path)
     reader = main._make_reader(video_path)
     machine = main._make_match_state_machine(fps)
+    # Issue #590: この動画は「試合終了」の前後から切り出してありVS画面が入っていない。
+    # VS画面を確認していない試合は記録されない(Issue #229)ため、VS画面で自分の
+    # ランクバッジを確認済みの、ランクを賭けた試合(Issue #235)として始める
+    machine._vs_confirmed_this_match = True
+    machine._pending_vs_mine_ranks = [SlotRank("∞", None)]
     conn = sqlite3.connect(":memory:")
     try:
         conn.row_factory = sqlite3.Row

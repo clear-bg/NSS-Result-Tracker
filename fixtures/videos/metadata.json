@@ -1,37 +1,77 @@
 {
-  "00_lose_red_2-3.mp4": {
-    "expected_result": "lose",
-    "expected_rank_before": 40,
-    "expected_rank_after": 40,
-    "expected_league_changed": null,
-    "banner_confirmed_frame_range": [997, 1057],
-    "match_result_frame_range": [1256, 1316]
-  },
-  "01_win_blue_2-1.mp4": {
+  "28_win_red_1-0_hdr_off.mp4": {
     "expected_result": "win",
-    "expected_rank_before": 39,
-    "expected_rank_after": 40,
-    "expected_league_changed": "up",
-    "banner_confirmed_frame_range": [950, 1010],
-    "match_result_frame_range": [1556, 1616]
-  },
-  "02_lose_red_1-2.mp4": {
-    "expected_result": "lose",
-    "expected_rank_before": 39,
-    "expected_rank_after": 39,
+    "expected_rank_before": 38,
+    "expected_rank_after": 38,
     "expected_league_changed": null,
-    "banner_confirmed_frame_range": [464, 524],
-    "match_result_frame_range": [718, 778]
+    "banner_confirmed_frame_range": null,
+    "match_result_frame_range": null
   },
-  "03_lose_blue_2-3.mp4": {
+  "29_lose_blue_hdr_off.mp4": {
     "expected_result": "lose",
-    "expected_rank_before": 40,
-    "expected_rank_after": 39,
+    "expected_rank_before": 38,
+    "expected_rank_after": 37,
     "expected_league_changed": "down",
-    "banner_confirmed_frame_range": [793, 853],
-    "match_result_frame_range": [1114, 1174]
+    "banner_confirmed_frame_range": null,
+    "match_result_frame_range": null
   },
-  "10_RankDown_red.mp4": {
+  "30_win_blue_league_up_hdr_off.mp4": {
+    "expected_result": "win",
+    "expected_rank_before": 37,
+    "expected_rank_after": 38,
+    "expected_league_changed": "up",
+    "banner_confirmed_frame_range": null,
+    "match_result_frame_range": null
+  },
+  "31_lose_blue_without_rank_hdr_off.mp4": {
+    "expected_result": "lose",
+    "expected_rank_before": null,
+    "expected_rank_after": null,
+    "expected_league_changed": null,
+    "banner_confirmed_frame_range": null,
+    "match_result_frame_range": null
+  },
+  "33_lose_pink_overtime_hdr_off.mp4": {
+    "expected_result": "lose",
+    "expected_rank_before": 38,
+    "expected_rank_after": 38,
+    "expected_league_changed": null,
+    "banner_confirmed_frame_range": null,
+    "match_result_frame_range": null
+  },
+  "34_win_pink_overtime_hdr_off.mp4": {
+    "expected_result": "win",
+    "expected_rank_before": 38,
+    "expected_rank_after": 38,
+    "expected_league_changed": null,
+    "banner_confirmed_frame_range": null,
+    "match_result_frame_range": null
+  },
+  "35_win_red_hdr_off.mp4": {
+    "expected_result": "win",
+    "expected_rank_before": 38,
+    "expected_rank_after": 38,
+    "expected_league_changed": null,
+    "banner_confirmed_frame_range": null,
+    "match_result_frame_range": null
+  },
+  "36_win_red_hdr_off_2.mp4": {
+    "expected_result": "win",
+    "expected_rank_before": 38,
+    "expected_rank_after": 38,
+    "expected_league_changed": null,
+    "banner_confirmed_frame_range": null,
+    "match_result_frame_range": null
+  },
+  "38_win_red_without_rank_hdr_off.mp4": {
+    "expected_result": "win",
+    "expected_rank_before": null,
+    "expected_rank_after": null,
+    "expected_league_changed": null,
+    "banner_confirmed_frame_range": null,
+    "match_result_frame_range": null
+  },
+  "40_lose_red_demotion_hdr_off.mp4": {
     "expected_result": "lose",
     "expected_rank_before": 39,
     "expected_rank_after": 38,
@@ -39,36 +79,28 @@
     "banner_confirmed_frame_range": null,
     "match_result_frame_range": null
   },
-  "11_lose_blue_minimal_rank_decrease.mp4": {
+  "41_win_blue_goal_knockout_hdr_off.mp4": {
+    "expected_result": "win",
+    "expected_rank_before": 39,
+    "expected_rank_after": 39,
+    "expected_league_changed": null,
+    "banner_confirmed_frame_range": null,
+    "match_result_frame_range": null
+  },
+  "42_win_blue_league_up_hdr_off_2.mp4": {
+    "expected_result": "win",
+    "expected_rank_before": 38,
+    "expected_rank_after": 39,
+    "expected_league_changed": "up",
+    "banner_confirmed_frame_range": null,
+    "match_result_frame_range": null
+  },
+  "43_lose_red_demotion_hdr_off_2.mp4": {
     "expected_result": "lose",
-    "expected_rank_before": 39,
-    "expected_rank_after": 39,
-    "expected_league_changed": null,
+    "expected_rank_before": 38,
+    "expected_rank_after": 37,
+    "expected_league_changed": "down",
     "banner_confirmed_frame_range": null,
-    "match_result_frame_range": null
-  },
-  "12_win_red_vs_screen_to_result.mp4": {
-    "expected_result": "win",
-    "expected_rank_before": 39,
-    "expected_rank_after": 39,
-    "expected_league_changed": null,
-    "banner_confirmed_frame_range": null,
-    "match_result_frame_range": null
-  },
-  "13_win_red_vs_screen_without_rank.mp4": {
-    "expected_result": "win",
-    "expected_rank_before": null,
-    "expected_rank_after": null,
-    "expected_league_changed": null,
-    "banner_confirmed_frame_range": null,
-    "match_result_frame_range": null
-  },
-  "20_draw_blue_without_rank_1-1.mp4": {
-    "expected_result": "draw",
-    "expected_rank_before": null,
-    "expected_rank_after": null,
-    "expected_league_changed": null,
-    "banner_confirmed_frame_range": [239, 249],
     "match_result_frame_range": null
   }
 }
