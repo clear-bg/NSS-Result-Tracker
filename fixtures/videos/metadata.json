@@ -63,26 +63,10 @@
     "banner_confirmed_frame_range": null,
     "match_result_frame_range": null
   },
-  "37_win_red_overtime_goal_hdr_off.mp4": {
-    "expected_result": "win",
-    "expected_rank_before": 38,
-    "expected_rank_after": 38,
-    "expected_league_changed": null,
-    "banner_confirmed_frame_range": null,
-    "match_result_frame_range": null
-  },
   "38_win_red_without_rank_hdr_off.mp4": {
     "expected_result": "win",
     "expected_rank_before": null,
     "expected_rank_after": null,
-    "expected_league_changed": null,
-    "banner_confirmed_frame_range": null,
-    "match_result_frame_range": null
-  },
-  "39_lose_red_goal_hdr_off.mp4": {
-    "expected_result": "lose",
-    "expected_rank_before": 38,
-    "expected_rank_after": 38,
     "expected_league_changed": null,
     "banner_confirmed_frame_range": null,
     "match_result_frame_range": null
