@@ -14,10 +14,13 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install uv
-        # Issue #593: v3はキャッシュの復元が毎回失敗していた(Cache service responded with 400)
+        # Issue #593: キャッシュは使わない。依存が約2.5GBあり(LinuxではtorchがCUDA版になる)、
+        # 実測でキャッシュの復元(46秒)の方が毎回ダウンロードする(14〜28秒)より遅かった。
+        # 以前のv3は復元が毎回失敗していて(Cache service responded with 400)、保存の8秒だけが
+        # かかっていた
         uses: astral-sh/setup-uv@v10.4.2
         with:
-          enable-cache: true
+          enable-cache: false
 
       - name: Install dependencies
         run: uv sync --locked
