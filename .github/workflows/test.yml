@@ -1,7 +1,10 @@
 name: Test
 
+# Issue #593: ブランチへのpushでは走らせない(PRを作っていればpull_requestで走る。
+# 両方で起動すると同じコミットで2回走るため)
 on:
   push:
+    branches: [main]
   pull_request:
 
 jobs:
@@ -11,7 +14,8 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v3
+        # Issue #593: v3はキャッシュの復元が毎回失敗していた(Cache service responded with 400)
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
 
@@ -33,4 +37,6 @@ jobs:
           # デフォルトで既存の環境変数を上書きしないため、ここでジョブの環境変数として
           # 明示的に渡すだけで.envの値より優先される。
           RANK_AFTER_CORRECTION_ENABLED: "false"
-        run: uv run pytest -v
+        # Issue #593: -n logical=論理コアの数だけ並列にする(既定の-n autoは物理コアの数で、
+        # GitHubのランナーでは4コアあっても2並列になる)
+        run: uv run pytest -v -n logical
