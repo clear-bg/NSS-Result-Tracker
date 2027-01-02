@@ -17,8 +17,24 @@ dependencies = [
     "paddlepaddle>=3.3.1",
     "python-dotenv>=1.2.2",
     "python-multipart>=0.0.32",
+    # torch・torchvisionはeasyocrが使う。入れる元を下の[tool.uv.sources]で決めるために
+    # ここにも書いている(uvは直接の依存にしか入れる元を指定できないため、Issue #595)
+    "torch>=2.13.0",
+    "torchvision>=0.28.0",
     "uvicorn[standard]>=0.51.0",
 ]
+
+# Issue #595: Linux(=CI)ではCPU版のtorchを入れる。PyPIのLinux向けtorchはCUDA版で、
+# GPU用のファイル(nvidia-*等、約1.5GB)が毎回ダウンロードされていた。CIにGPUは無い。
+# Windows(実行環境)は従来どおりPyPIから入る
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [build-system]
 requires = ["hatchling"]

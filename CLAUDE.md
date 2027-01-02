@@ -1013,7 +1013,7 @@ src/
 - Issue #593: **CI(`.github/workflows/test.yml`)はmainへのpushとPRでだけ走る。** PRを作る前のブランチへpushしただけでは走らない(以前は`push`と`pull_request`の両方で起動し、同じコミットで2回走っていた)
   - **依存のキャッシュは使わない。** 依存が約2.5GBあり(LinuxではtorchがCUDA版になる)、実測でキャッシュの復元(46秒)の方が毎回ダウンロードする(14〜28秒)より遅かった
   - テストは`-n logical`(4並列)で回す。ただし効果は小さい(2並列の11回が46〜83秒、4並列の4回が41〜67秒)。特定の重いテストは無く、ランナーごとのばらつきの方が大きい
-  - LinuxでCPU版のtorchを使う案(ダウンロードが約1.5GB減る)は、`pyproject.toml`・`uv.lock`が変わるため見送っている
+  - Issue #595: **Linux(=CI)ではCPU版のtorch・torchvisionを入れる**(`pyproject.toml`の`[tool.uv.sources]`)。PyPIのLinux向けtorchはCUDA版で、GPU用のファイル(`nvidia-*`等19個)が毎回ダウンロードされていたため。Windows(実行環境)は従来どおりPyPIから入り、入るパッケージは変わらない。torch・torchvisionを`dependencies`に書いているのは、uvが直接の依存にしか入れる元を指定できないため(使っているのはeasyocr)。版はWindowsと同じになるよう揃えてある
 - Issue #590: **`fixtures/videos/metadata.json`(動画ごとの勝敗・帯番号・昇格/降格の期待値、gitで管理)は、動画を足す・消す・名前を変えるときに一緒に直す。** HDR無効化前の動画を消したとき(#148)に古い名前のまま残り、動画のテスト2件(slow)が長く失敗したままになっていた。載っている動画が実在するかはデフォルトの実行で確かめている(`test_metadata_videos_exist`)
   - 今ある結果の動画は「試合終了」の前後から切り出してあり、VS画面が入っていない。VS画面を確認していない試合は記録されない(Issue #229)ため、動画を流すテストは「VS画面を確認済み」の状態から始める(`_vs_confirmed_this_match`)。ランクを賭けた試合の動画は、VS画面で自分のバッジは見えたが数値は読めなかったことにする(`SlotRank("∞", None)`)。数値を入れるとVS画面側の帯番号が優先され(Issue #283)、結果画面のバッジの読み取りを確かめられないため
   - 期待値は実装の出力を書き写さず、動画を見て決める。フレーム範囲(`banner_confirmed_frame_range`等)は人が動画で確かめた値だけを入れ、確かめていない間は`null`(検証しない)
